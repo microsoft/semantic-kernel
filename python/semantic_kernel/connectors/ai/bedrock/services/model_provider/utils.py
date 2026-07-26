@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from semantic_kernel.connectors.ai.bedrock.bedrock_prompt_execution_settings import BedrockChatPromptExecutionSettings
+from semantic_kernel.connectors.ai.function_calling_utils import collect_parameter_schemas
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
@@ -18,6 +19,7 @@ from semantic_kernel.exceptions.service_exceptions import ServiceInvalidRequestE
 if TYPE_CHECKING:
     from semantic_kernel.connectors.ai.function_call_choice_configuration import FunctionCallChoiceConfiguration
     from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
+    from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMetadata
 
 
 def remove_none_recursively(data: dict, max_depth: int = 5) -> dict:
@@ -189,27 +191,29 @@ def update_settings_from_function_choice_configuration(
                 }
 
         settings.tools = [
-            {
-                "toolSpec": {
-                    "name": function.fully_qualified_name,
-                    "description": function.description or "",
-                    "inputSchema": {
-                        "json": {
-                            "type": "object",
-                            "properties": {
-                                param.name: param.schema_data
-                                for param in function.parameters
-                                if param.include_in_function_choices
-                            },
-                            "required": [
-                                p.name for p in function.parameters if p.is_required and p.include_in_function_choices
-                            ],
-                        }
-                    },
-                }
-            }
-            for function in function_choice_configuration.available_functions
+            _function_to_bedrock_tool_spec(function) for function in function_choice_configuration.available_functions
         ]
+
+
+def _function_to_bedrock_tool_spec(function: "KernelFunctionMetadata") -> dict[str, Any]:
+    """Convert a kernel function to a Bedrock toolSpec."""
+    properties, defs = collect_parameter_schemas(
+        (param.name, param.schema_data) for param in function.parameters if param.include_in_function_choices
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in function.parameters if p.is_required and p.include_in_function_choices],
+    }
+    if defs:
+        parameters["$defs"] = defs
+    return {
+        "toolSpec": {
+            "name": function.fully_qualified_name,
+            "description": function.description or "",
+            "inputSchema": {"json": parameters},
+        }
+    }
 
 
 def finish_reason_from_bedrock_to_semantic_kernel(finish_reason: str) -> FinishReason | None:

@@ -25,6 +25,7 @@ from mcp.shared.session import RequestResponder
 
 from semantic_kernel import Kernel
 from semantic_kernel.connectors.ai.chat_completion_client_base import ChatCompletionClientBase
+from semantic_kernel.connectors.ai.function_calling_utils import collect_parameter_schemas
 from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR
 from semantic_kernel.contents.audio_content import AudioContent
 from semantic_kernel.contents.binary_content import BinaryContent
@@ -1138,26 +1139,31 @@ def create_mcp_server_from_kernel(
         async def _list_tools() -> list[types.Tool]:
             """List all tools in the kernel."""
             # The public name may be plugin-qualified while func.name stays bare.
-            tools = [
-                types.Tool(
-                    name=tool_name,
-                    description=func.description,
-                    inputSchema={
-                        "type": "object",
-                        "properties": {
-                            param.name: param.schema_data
-                            for param in func.parameters
-                            if param.name and param.schema_data and param.include_in_function_choices
-                        },
-                        "required": [
-                            param.name
-                            for param in func.parameters
-                            if param.name and param.is_required and param.include_in_function_choices
-                        ],
-                    },
+            tools = []
+            for tool_name, func in functions_to_expose.items():
+                properties, defs = collect_parameter_schemas(
+                    (param.name, param.schema_data)
+                    for param in func.parameters
+                    if param.name and param.schema_data and param.include_in_function_choices
                 )
-                for tool_name, func in functions_to_expose.items()
-            ]
+                input_schema: dict[str, Any] = {
+                    "type": "object",
+                    "properties": properties,
+                    "required": [
+                        param.name
+                        for param in func.parameters
+                        if param.name and param.is_required and param.include_in_function_choices
+                    ],
+                }
+                if defs:
+                    input_schema["$defs"] = defs
+                tools.append(
+                    types.Tool(
+                        name=tool_name,
+                        description=func.description,
+                        inputSchema=input_schema,
+                    )
+                )
             await _log(level="debug", data=f"List of tools: {tools}")
             await asyncio.sleep(0.0)
             return tools
