@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from pytest import fixture, mark
-from qdrant_client.models import FieldCondition, Filter, MatchValue
+from qdrant_client.models import FieldCondition, Filter, IsNullCondition
 
 from semantic_kernel.connectors.qdrant import QdrantCollection
 from semantic_kernel.data.vector import VectorStoreField, vectorstoremodel
@@ -32,7 +32,7 @@ async def tagged_collection():
 
 
 def _field_conditions(filter_obj):
-    if isinstance(filter_obj, FieldCondition):
+    if isinstance(filter_obj, (FieldCondition, IsNullCondition)):
         return [filter_obj]
     if isinstance(filter_obj, Filter):
         conditions = []
@@ -67,7 +67,5 @@ def test_lambda_parser_none_uses_is_null(filter_expr):
 
     conditions = _field_conditions(parsed)
     assert len(conditions) == 1
-    assert conditions[0].key == "opt_tag"
-    assert conditions[0].is_null is True
-    assert conditions[0].match is None
-    assert not any(isinstance(condition.match, MatchValue) for condition in conditions)
+    assert conditions[0].is_null.key == "opt_tag"
+    assert all(isinstance(condition, IsNullCondition) for condition in conditions)
