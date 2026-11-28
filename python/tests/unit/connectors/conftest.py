@@ -148,3 +148,27 @@ def google_search_unit_test_env(monkeypatch, exclude_list, override_env_param_di
             monkeypatch.delenv(key, raising=False)
 
     return env_vars
+
+
+@fixture()
+def dealport_unit_test_env(monkeypatch, exclude_list, override_env_param_dict):
+    """Fixture to set environment variables for the Dealport Search Connector."""
+    if exclude_list is None:
+        exclude_list = []
+
+    if override_env_param_dict is None:
+        override_env_param_dict = {}
+
+    env_vars = {
+        "DP_API_KEY": "dp_test_key",
+    }
+
+    env_vars.update(override_env_param_dict)
+
+    for key, value in env_vars.items():
+        if key not in exclude_list:
+            monkeypatch.setenv(key, value)
+        else:
+            monkeypatch.delenv(key, raising=False)
+
+    return env_vars

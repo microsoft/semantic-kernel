@@ -13,6 +13,10 @@ _IMPORTS = {
     "BraveWebPages": ".brave",
     "BraveWebPage": ".brave",
     "BraveSearchResponse": ".brave",
+    "DealportCompanyRecord": "semantic_kernel.connectors.dealport",
+    "DealportSearch": "semantic_kernel.connectors.dealport",
+    "DealportSearchResponse": "semantic_kernel.connectors.dealport",
+    "DealportSettings": "semantic_kernel.connectors.dealport",
 }
 
 
