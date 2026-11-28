@@ -1158,7 +1158,7 @@ def _is_vector(value: Any) -> bool:
     return (
         isinstance(value, (list, tuple))
         and len(value) > 0
-        and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value)
+        and all(isinstance(item, (int, float, np.number)) and not isinstance(item, bool) for item in value)
     )
 
 

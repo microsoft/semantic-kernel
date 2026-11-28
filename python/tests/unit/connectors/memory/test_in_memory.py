@@ -530,7 +530,15 @@ class _RecordingEmbeddingGenerator(EmbeddingGeneratorBase):
         return np.array([[float(len(text))] * 5 for text in texts])
 
 
-@mark.parametrize("vector", [[0.1, 0.2, 0.3, 0.4, 0.5], (1, 2, 3, 4, 5), np.array([0.1, 0.2, 0.3, 0.4, 0.5])])
+@mark.parametrize(
+    "vector",
+    [
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        (1, 2, 3, 4, 5),
+        np.array([0.1, 0.2, 0.3, 0.4, 0.5]),
+        list(np.array([0.1, 0.2, 0.3, 0.4, 0.5], dtype=np.float32)),
+    ],
+)
 async def test_upsert_keeps_precomputed_vector_with_embedding_generator(definition, vector):
     generator = _RecordingEmbeddingGenerator(ai_model_id="test")
     collection = InMemoryCollection(
