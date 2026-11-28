@@ -86,8 +86,9 @@ def test_utc_now():
     plugin = TimePlugin()
 
     with mock.patch("datetime.datetime", wraps=datetime.datetime) as dt:
-        dt.utcnow.return_value = test_mock_now
+        dt.now.return_value = test_mock_now
         assert plugin.utc_now() == "Sunday, January 12, 2031 12:24 PM"
+        dt.now.assert_called_once_with(datetime.UTC)
 
 
 def test_time():
