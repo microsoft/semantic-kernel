@@ -177,6 +177,7 @@ class ChatCompletionClientBase(AIServiceClientBase, ABC):
     @staticmethod
     def _drop_unwritten_function_calls(
         message: "ChatMessageContent | StreamingChatMessageContent",
+        deltas: "list[StreamingChatMessageContent] | None" = None,
     ) -> list[FunctionCallContent]:
         """Return the function calls of a message that should be invoked.
 
@@ -187,11 +188,27 @@ class ChatCompletionClientBase(AIServiceClientBase, ABC):
         function_calls = [item for item in message.items if isinstance(item, FunctionCallContent)]
         if message.finish_reason != FinishReason.LENGTH:
             return function_calls
-        unwritten = [call for call in function_calls if not call.arguments]
+        # Merging streamed deltas turns two empty argument strings into "{}", so look at the deltas themselves.
+        parts = None
+        if deltas is not None:
+            parts = [item for delta in deltas for item in delta.items if isinstance(item, FunctionCallContent)]
+
+        def has_arguments(call: FunctionCallContent) -> bool:
+            if parts is None:
+                return call.arguments not in (None, "")
+            return any(
+                part.arguments not in (None, "")
+                and part.index == call.index
+                and (not part.id or not call.id or part.id == call.id)
+                and (not part.call_id or not call.call_id or part.call_id == call.call_id)
+                for part in parts
+            )
+
+        unwritten = [call for call in function_calls if not has_arguments(call)]
         if unwritten:
             logger.warning("Skipping tool calls with no arguments because the reply was cut off by the length limit.")
             message.items = [item for item in message.items if not any(item is call for call in unwritten)]
-        return [call for call in function_calls if call.arguments]
+        return [call for call in function_calls if not any(call is skipped for skipped in unwritten)]
 
     async def get_chat_message_content(
         self, chat_history: "ChatHistory", settings: "PromptExecutionSettings", **kwargs: Any
@@ -297,7 +314,7 @@ class ChatCompletionClientBase(AIServiceClientBase, ABC):
                 # the full completion depending on the prompt, the message may contain both function call
                 # content and others
                 full_completion: StreamingChatMessageContent = reduce(lambda x, y: x + y, all_messages)
-                function_calls = self._drop_unwritten_function_calls(full_completion)
+                function_calls = self._drop_unwritten_function_calls(full_completion, all_messages)
                 if not function_calls:
                     return
                 chat_history.add_message(message=full_completion)

@@ -5,10 +5,15 @@ import json
 import httpx
 from openai import AsyncOpenAI
 
+from semantic_kernel.connectors.ai.chat_completion_client_base import ChatCompletionClientBase
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
 from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion
 from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_history import ChatHistory
+from semantic_kernel.contents.chat_message_content import ChatMessageContent
+from semantic_kernel.contents.function_call_content import FunctionCallContent
+from semantic_kernel.contents.utils.author_role import AuthorRole
+from semantic_kernel.contents.utils.finish_reason import FinishReason
 from semantic_kernel.functions.kernel_function_decorator import kernel_function
 from semantic_kernel.kernel import Kernel
 
@@ -32,11 +37,22 @@ def _service(handler) -> OpenAIChatCompletion:
     return OpenAIChatCompletion(ai_model_id="gpt-4o-mini", async_client=client)
 
 
-def _stream_handler(arguments: str, finish_reason: str):
+def _stream_handler(arguments: str, finish_reason: str, *more_arguments: str):
+    more = "".join(
+        'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":'
+        + json.dumps(part)
+        + "}}]}}]}\n\n"
+        for part in more_arguments
+    )
     body = (
         'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1",'
-        '"type":"function","function":{"name":"set_mode","arguments":' + json.dumps(arguments) + "}}]}}]}\n\n"
-        'data: {"choices":[{"index":0,"delta":{},"finish_reason":"' + finish_reason + '"}]}\n\n'
+        '"type":"function","function":{"name":"set_mode","arguments":'
+        + json.dumps(arguments)
+        + "}}]}}]}\n\n"
+        + more
+        + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"'
+        + finish_reason
+        + '"}]}\n\n'
         "data: [DONE]\n\n"
     )
 
@@ -128,3 +144,27 @@ async def test_non_streaming_runs_tool_call_with_no_arguments_when_not_cut_off()
     plugin = _Plugin()
     await _run_non_streaming(_service(_json_handler("", "tool_calls")), plugin)
     assert plugin.calls == ["default"]
+
+
+async def test_streaming_skips_tool_call_with_only_empty_argument_deltas_when_cut_off():
+    plugin = _Plugin()
+    await _run_streaming(_service(_stream_handler("", "length", "")), plugin)
+    assert plugin.calls == []
+
+
+async def test_streaming_runs_tool_call_with_empty_object_arguments_when_cut_off_afterwards():
+    plugin = _Plugin()
+    await _run_streaming(_service(_stream_handler("", "length", "{}")), plugin)
+    assert plugin.calls == ["default"]
+
+
+async def test_non_streaming_runs_tool_call_with_empty_object_arguments_when_cut_off_afterwards():
+    plugin = _Plugin()
+    await _run_non_streaming(_service(_json_handler("{}", "length")), plugin)
+    assert plugin.calls == ["default"]
+
+
+def test_empty_mapping_arguments_are_kept_when_cut_off():
+    call = FunctionCallContent(id="call_1", name="p-set_mode", arguments={})
+    message = ChatMessageContent(role=AuthorRole.ASSISTANT, items=[call], finish_reason=FinishReason.LENGTH)
+    assert ChatCompletionClientBase._drop_unwritten_function_calls(message) == [call]
