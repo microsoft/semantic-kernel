@@ -88,10 +88,20 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _as_int_if_integral(value: Any) -> Any:
+    """An integral float as the int it equals, for fields declared as int.
+
+    A range would compare the stored int as float64, so 2**53 + 1 would match 2.0**53.
+    """
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def _match_value(key: str, value: Any, *, int_field: bool = False) -> FieldCondition:
     """Match a single value, numerically for numbers so 5 also matches 5.0 and floats are accepted."""
     # MatchValue only accepts str, int and bool, and an int never matches a float payload.
     # A field declared as int holds int payloads, so an int value there stays an exact MatchValue.
+    if int_field:
+        value = _as_int_if_integral(value)
     if isinstance(value, float) or (_is_int(value) and not int_field and abs(value) < MAX_EXACT_FLOAT_INT):
         return FieldCondition(key=key, range=Range(gte=value, lte=value))
     return FieldCondition(key=key, match=MatchValue(value=value))
@@ -99,6 +109,8 @@ def _match_value(key: str, value: Any, *, int_field: bool = False) -> FieldCondi
 
 def _match_any(key: str, values: list[Any], *, int_field: bool = False) -> FieldCondition | Filter:
     """Match any of the values; MatchAny only accepts a list of str or a list of int."""
+    if int_field:
+        values = [_as_int_if_integral(value) for value in values]
     if all(isinstance(value, str) for value in values) or (int_field and all(_is_int(value) for value in values)):
         return FieldCondition(key=key, match=MatchAny(any=values))
     return Filter(should=[_match_value(key, value, int_field=int_field) for value in values])

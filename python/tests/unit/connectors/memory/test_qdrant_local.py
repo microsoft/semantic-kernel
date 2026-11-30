@@ -128,3 +128,10 @@ def test_int_field_keeps_match_value_and_match_any():
     assert _match_any("n", [1, 2], int_field=True).match == MatchAny(any=[1, 2])
     # Without a declared int type, each int is matched numerically so it also finds float payloads
     assert [c.range for c in _match_any("n", [1, 2]).should] == [Range(gte=1, lte=1), Range(gte=2, lte=2)]
+
+
+@mark.parametrize("value", [2.0**53, -(2.0**53), 2.0**60, 7.0])
+def test_int_field_matches_integral_floats_exactly(value):
+    # On the server a range compares the stored int as float64, so 2**53 + 1 would match 2.0**53
+    assert _match_value("n", value, int_field=True).match == MatchValue(value=int(value))
+    assert _match_any("n", [3, value], int_field=True).match == MatchAny(any=[3, int(value)])
