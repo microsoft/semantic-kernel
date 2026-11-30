@@ -18,17 +18,16 @@ def filter_system_message(chat_history: ChatHistory) -> str | None:
 
     If there are multiple system messages, raise an error.
     If there are no system messages, return None.
+    A developer message counts as a system message: Gemini has no developer role and
+    the chat contents skip it, so this is the only way it reaches the request.
     """
-    if len([message for message in chat_history if message.role == AuthorRole.SYSTEM]) > 1:
+    system_messages = [m for m in chat_history if m.role in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)]
+    if len(system_messages) > 1:
         raise ServiceInvalidRequestError(
             "Multiple system messages in chat history. Only one system message is expected."
         )
 
-    for message in chat_history:
-        if message.role == AuthorRole.SYSTEM:
-            return message.content
-
-    return None
+    return system_messages[0].content if system_messages else None
 
 
 FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE = {
