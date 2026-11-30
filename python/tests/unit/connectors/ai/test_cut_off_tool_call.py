@@ -7,6 +7,7 @@ transport, so the request and the streamed response are handled exactly as in pr
 """
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -170,6 +171,29 @@ async def test_cut_off_reply_with_an_explicit_empty_object_still_runs_the_tool()
     await _invoke(plugin, _service(_stream_body(["{", "}"], "length"), True), True)
 
     assert plugin.calls == ["set_mode(mode='default')"]
+
+
+@pytest.mark.asyncio
+async def test_a_single_empty_object_delta_still_runs_the_tool() -> None:
+    """A complete zero-argument call can arrive as one `"{}"` fragment; it is written text like any other."""
+    plugin = RecordingPlugin()
+    body = _chunk(_tool_delta(arguments="{}", name=TOOL, call_id="call_1")) + _chunk({}, "length")
+    await _invoke(plugin, _service((body + "data: [DONE]\n\n").encode(), True), True)
+
+    assert plugin.calls == ["set_mode(mode='default')"]
+
+
+@pytest.mark.asyncio
+async def test_cut_off_reply_with_half_written_arguments_does_not_run_the_tool() -> None:
+    """The model stopped inside the argument JSON, so what it wrote cannot be parsed as a complete call."""
+    plugin = RecordingPlugin()
+    yielded = await _invoke(plugin, _service(_stream_body(['{"', 'mode": "sil', "ent"], "length"), True), True)
+
+    results = [
+        item for message in yielded if message for item in message.items if isinstance(item, FunctionResultContent)
+    ]
+    assert plugin.calls == [], f"tool ran with partial arguments: {plugin.calls!r}"
+    assert "cut off" in str(results[0].result)
 
 
 @pytest.mark.asyncio
@@ -395,7 +419,7 @@ def _anthropic_streaming_service(stop_reason: str) -> object:
     )
 
 
-async def _invoke_anthropic_stream(plugin: RecordingPlugin, service) -> None:
+async def _invoke_anthropic_stream(plugin: RecordingPlugin, service) -> list:
     from semantic_kernel.connectors.ai.anthropic.prompt_execution_settings.anthropic_prompt_execution_settings import (
         AnthropicChatPromptExecutionSettings,
     )
@@ -406,19 +430,69 @@ async def _invoke_anthropic_stream(plugin: RecordingPlugin, service) -> None:
     )
     history = ChatHistory(system_message="Test")
     history.add_user_message("do it")
-    async for _ in service.get_streaming_chat_message_content(
+    yielded = []
+    async for message in service.get_streaming_chat_message_content(
         history, settings, kernel=_kernel(plugin), arguments=KernelArguments()
     ):
-        pass
+        yielded.append(message)
+    return yielded
+
+
+# Captured from the API by the Anthropic SDK's own test suite (anthropic-sdk-python,
+# tests/lib/streaming/fixtures/incomplete_partial_json_response.txt): a tool_use block whose argument JSON
+# is cut off at max_tokens. The stream ends on `message_delta` without a `content_block_stop` for that block.
+RECORDED_INCOMPLETE_STREAM = (
+    Path(__file__).parent / "fixtures" / "anthropic" / "incomplete_partial_json_response.txt"
+).read_bytes()
+
+
+def _recorded_incomplete_stream() -> object:
+    from anthropic import AsyncAnthropic
+
+    from semantic_kernel.connectors.ai.anthropic.services.anthropic_chat_completion import (
+        AnthropicChatCompletion,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=RECORDED_INCOMPLETE_STREAM)
+
+    client = AsyncAnthropic(
+        api_key="sk-" + "a" * 48,
+        base_url="http://mock",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    return AnthropicChatCompletion(
+        ai_model_id="claude-3-7-sonnet-20250219",
+        service_id="test",
+        api_key="sk-" + "a" * 48,
+        async_client=client,
+    )
 
 
 @pytest.mark.asyncio
-async def test_cut_off_streamed_reply_that_arrives_as_an_empty_object_does_not_run_the_tool() -> None:
-    """The connector serializes the cut-off input to `"{}"`, which the aggregation cannot tell from written text."""
+async def test_a_stopped_empty_input_still_runs_the_tool_after_a_cut_off() -> None:
+    """The block stopped, so its input is the complete `{}` the model meant, whatever the reply did afterwards.
+
+    Recorded streams show a block cut off mid-input never stops, so a stop event is the connector's evidence
+    that the call was written.
+    """
     plugin = RecordingPlugin()
     await _invoke_anthropic_stream(plugin, _anthropic_streaming_service("max_tokens"))
 
-    assert plugin.calls == [], f"tool ran with defaults: {plugin.calls!r}"
+    assert plugin.calls == ["set_mode(mode='default')"]
+
+
+@pytest.mark.asyncio
+async def test_a_tool_block_cut_off_mid_input_never_reaches_the_tool() -> None:
+    """Recorded from the API: a reply cut off inside the argument JSON ends without a `content_block_stop`.
+
+    The connector builds a function call only from that stop event, so the half-written call never exists.
+    """
+    plugin = RecordingPlugin()
+    yielded = await _invoke_anthropic_stream(plugin, _recorded_incomplete_stream())
+
+    assert any(getattr(message, "content", None) for message in yielded), "the recorded stream was not consumed"
+    assert plugin.calls == [], f"tool ran with partial arguments: {plugin.calls!r}"
 
 
 @pytest.mark.asyncio
