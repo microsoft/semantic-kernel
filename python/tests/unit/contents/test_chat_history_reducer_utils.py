@@ -13,6 +13,7 @@ from semantic_kernel.contents.history_reducer.chat_history_reducer_utils import 
     locate_safe_reduction_index,
     locate_summarization_boundary,
 )
+from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 
 
@@ -526,3 +527,42 @@ def test_extract_range_parallel_tool_calls_with_results_past_end():
     extracted_no_results_in_slice = extract_range(history, start=0, end=2, preserve_pairs=True)
     assert extracted_no_results_in_slice == [msg_user]
     _assert_every_call_has_later_result(extracted_no_results_in_slice)
+
+
+def test_extract_range_all_results_outside_slice_or_filtered_keeps_non_call_text():
+    """When all results are outside [start, end) or filtered, strip unpaired calls but keep remaining text."""
+    msg_user = ChatMessageContent(role=AuthorRole.USER, content="weather?")
+    msg_assistant = ChatMessageContent(
+        role=AuthorRole.ASSISTANT,
+        items=[
+            TextContent(text="Checking the weather"),
+            FunctionCallContent(id="call_paris", name="get_weather", arguments='{"city":"Paris"}'),
+        ],
+    )
+    msg_paris_result = ChatMessageContent(
+        role=AuthorRole.TOOL,
+        items=[FunctionResultContent(id="call_paris", name="get_weather", result="15C")],
+    )
+    history = [msg_user, msg_assistant, msg_paris_result]
+
+    # Partial slice ending just before the tool result.
+    extracted_partial = extract_range(history, start=0, end=2, preserve_pairs=True)
+    assert len(extracted_partial) == 2
+    assert extracted_partial[0] is msg_user
+    assert extracted_partial[1] is not msg_assistant
+    assert len(extracted_partial[1].items) == 1
+    assert isinstance(extracted_partial[1].items[0], TextContent)
+    assert extracted_partial[1].items[0].text == "Checking the weather"
+    assert len(msg_assistant.items) == 2  # Original history message is not mutated
+    _assert_every_call_has_later_result(extracted_partial)
+
+    # All results filtered out.
+    extracted_filtered = extract_range(
+        history, start=0, end=len(history), filter_func=lambda m: m is msg_paris_result, preserve_pairs=True
+    )
+    assert len(extracted_filtered) == 2
+    assert extracted_filtered[0] is msg_user
+    assert len(extracted_filtered[1].items) == 1
+    assert isinstance(extracted_filtered[1].items[0], TextContent)
+    assert extracted_filtered[1].items[0].text == "Checking the weather"
+    _assert_every_call_has_later_result(extracted_filtered)

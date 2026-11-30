@@ -243,12 +243,10 @@ def extract_range(
                 elif r > idx:
                     kept_in_range.append(r)
 
-            if not kept_in_range:
-                i += 1
-                continue
-
             unique_kept = sorted(set(kept_in_range))
-            extracted.append(_filter_call_message_items(msg, [history[r] for r in unique_kept]))
+            filtered_msg = _filter_call_message_items(msg, [history[r] for r in unique_kept])
+            if filtered_msg.items:
+                extracted.append(filtered_msg)
             for r in unique_kept:
                 extracted.append(history[r])
                 if r in sliced:
