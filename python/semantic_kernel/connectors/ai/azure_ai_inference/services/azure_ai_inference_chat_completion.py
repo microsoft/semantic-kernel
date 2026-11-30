@@ -185,12 +185,17 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                 **settings_dict,
             )
 
+        # Keeps the index of each tool call by its ID for the whole stream, so later deltas for the same call
+        # get the same index even when the service leaves the index out.
+        tool_call_indexes: dict[str, int] = {}
         async for chunk in response:
             if len(chunk.choices) == 0:
                 continue
             chunk_metadata = self._get_metadata_from_response(chunk)
             yield [
-                self._create_streaming_chat_message_content(chunk, choice, chunk_metadata, function_invoke_attempt)
+                self._create_streaming_chat_message_content(
+                    chunk, choice, chunk_metadata, function_invoke_attempt, tool_call_indexes
+                )
                 for choice in chunk.choices
             ]
 
@@ -326,6 +331,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
         choice: StreamingChatChoiceUpdate,
         metadata: dict[str, Any],
         function_invoke_attempt: int,
+        tool_call_indexes: dict[str, int] | None = None,
     ) -> StreamingChatMessageContent:
         """Create a streaming chat message content object.
 
@@ -334,6 +340,8 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             choice: The choice from the response.
             metadata: The metadata from the response.
             function_invoke_attempt: The function invoke attempt.
+            tool_call_indexes: The index of each tool call seen so far in the stream, by tool call ID.
+                Updated in place.
 
         Returns:
             A streaming chat message content object.
@@ -349,14 +357,24 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                 )
             )
         if choice.delta.tool_calls:
+            if tool_call_indexes is None:
+                tool_call_indexes = {}
             for idx, tool_call in enumerate(choice.delta.tool_calls):
                 if isinstance(tool_call, StreamingChatResponseToolCallUpdate):
                     # The SDK model has no index field, but the service sends one for each tool call.
                     index = tool_call.get("index")
+                    if index is None and tool_call.id in tool_call_indexes:
+                        index = tool_call_indexes[tool_call.id]
+                    elif index is None and tool_call.id:
+                        index = max(tool_call_indexes.values(), default=-1) + 1
+                    elif index is None:
+                        index = idx
+                    if tool_call.id:
+                        tool_call_indexes[tool_call.id] = index
                     items.append(
                         FunctionCallContent(
                             id=tool_call.id,
-                            index=idx if index is None else index,
+                            index=index,
                             name=tool_call.function.name,
                             arguments=tool_call.function.arguments,
                         )
