@@ -185,16 +185,20 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                 **settings_dict,
             )
 
-        # Keeps the index of each tool call by its ID for the whole stream, so later deltas for the same call
-        # get the same index even when the service leaves the index out.
-        tool_call_indexes: dict[str, int] = {}
+        # Keeps the index of each tool call by its ID for the whole stream, per choice, so later deltas for the
+        # same call get the same index even when the service leaves the index out.
+        tool_call_indexes: dict[int, dict[str, int]] = {}
         async for chunk in response:
             if len(chunk.choices) == 0:
                 continue
             chunk_metadata = self._get_metadata_from_response(chunk)
             yield [
                 self._create_streaming_chat_message_content(
-                    chunk, choice, chunk_metadata, function_invoke_attempt, tool_call_indexes
+                    chunk,
+                    choice,
+                    chunk_metadata,
+                    function_invoke_attempt,
+                    tool_call_indexes.setdefault(choice.index, {}),
                 )
                 for choice in chunk.choices
             ]
@@ -340,8 +344,8 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             choice: The choice from the response.
             metadata: The metadata from the response.
             function_invoke_attempt: The function invoke attempt.
-            tool_call_indexes: The index of each tool call seen so far in the stream, by tool call ID.
-                Updated in place.
+            tool_call_indexes: The index of each tool call seen so far in the stream for this choice,
+                by tool call ID, with the most recent call last. Updated in place.
 
         Returns:
             A streaming chat message content object.
@@ -367,9 +371,14 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                         index = tool_call_indexes[tool_call.id]
                     elif index is None and tool_call.id:
                         index = max(tool_call_indexes.values(), default=-1) + 1
+                    elif index is None and tool_call_indexes:
+                        # A delta without an ID or an index continues the most recent call.
+                        index = next(reversed(tool_call_indexes.values()))
                     elif index is None:
                         index = idx
                     if tool_call.id:
+                        # Move the call to the end so the most recent call is always last.
+                        tool_call_indexes.pop(tool_call.id, None)
                         tool_call_indexes[tool_call.id] = index
                     items.append(
                         FunctionCallContent(

@@ -857,4 +857,51 @@ async def test_azure_ai_inference_streaming_tool_calls_without_index_keep_their_
     ]
 
 
+@pytest.mark.parametrize(
+    "azure_ai_inference_service",
+    [AzureAIInferenceChatCompletion.__name__],
+    indirect=True,
+)
+@patch.object(ChatCompletionsClient, "complete", new_callable=AsyncMock)
+async def test_azure_ai_inference_streaming_tool_calls_without_index_are_tracked_per_choice(
+    mock_complete,
+    azure_ai_inference_service,
+    model_id,
+    chat_history: ChatHistory,
+) -> None:
+    """Test that tool call indexes are tracked per choice and a later delta without an ID joins its call."""
+
+    def _choice(choice_index: int, tool_call: dict) -> dict:
+        return {"index": choice_index, "delta": {"role": "assistant", "tool_calls": [tool_call]}}
+
+    def _update(choices: list[dict]) -> StreamingChatCompletionsUpdate:
+        return StreamingChatCompletionsUpdate({"id": "test_id", "created": 0, "model": model_id, "choices": choices})
+
+    stream = MagicMock()
+    stream.__aiter__.return_value = [
+        _update([
+            _choice(0, {"id": "call_1", "function": {"name": "Weather-get_weather", "arguments": '{"city": '}}),
+            _choice(1, {"id": "call_2", "function": {"name": "Weather-get_weather", "arguments": '{"city": '}}),
+        ]),
+        _update([
+            _choice(0, {"function": {"arguments": '"Paris"}'}}),
+            _choice(1, {"function": {"arguments": '"Lagos"}'}}),
+        ]),
+    ]
+    mock_complete.return_value = stream
+    chat_history.add_user_message("What is the weather in Paris?")
+
+    messages_per_choice: dict[int, list] = {}
+    async for chunk in azure_ai_inference_service.get_streaming_chat_message_contents(
+        chat_history, AzureAIInferenceChatPromptExecutionSettings()
+    ):
+        for message in chunk:
+            messages_per_choice.setdefault(message.choice_index, []).append(message)
+
+    for choice_index, call_id, city in [(0, "call_1", "Paris"), (1, "call_2", "Lagos")]:
+        first, second = messages_per_choice[choice_index]
+        function_calls = [item for item in (first + second).items if isinstance(item, FunctionCallContent)]
+        assert [(fc.id, fc.index, fc.arguments) for fc in function_calls] == [(call_id, 0, f'{{"city": "{city}"}}')]
+
+
 # endregion streaming chat completion
