@@ -276,6 +276,23 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
 
     # region Non-streaming
 
+    @staticmethod
+    def _get_finish_reason(finish_reason: str | None) -> FinishReason | None:
+        """Map an Azure AI Inference finish reason to a FinishReason.
+
+        Azure AI Inference can return values that FinishReason does not define (e.g. `model_length`,
+        which means the model's context window was reached), so those are mapped or ignored instead of raising.
+        """
+        if not finish_reason:
+            return None
+        if finish_reason == "model_length":
+            return FinishReason.LENGTH
+        try:
+            return FinishReason(finish_reason)
+        except ValueError:
+            logger.debug(f"Unknown finish reason from Azure AI Inference: {finish_reason}")
+            return None
+
     def _create_chat_message_content(
         self, response: ChatCompletions, choice: ChatChoice, metadata: dict[str, Any]
     ) -> ChatMessageContent:
@@ -312,7 +329,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             role=AuthorRole(choice.message.role),
             items=items,
             inner_content=response,
-            finish_reason=FinishReason(choice.finish_reason) if choice.finish_reason else None,
+            finish_reason=self._get_finish_reason(choice.finish_reason),
             metadata=metadata,
         )
 
@@ -365,7 +382,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             items=items,
             choice_index=choice.index,
             inner_content=chunk,
-            finish_reason=FinishReason(choice.finish_reason) if choice.finish_reason else None,
+            finish_reason=self._get_finish_reason(choice.finish_reason),
             metadata=metadata,
             function_invoke_attempt=function_invoke_attempt,
             ai_model_id=self.ai_model_id,
