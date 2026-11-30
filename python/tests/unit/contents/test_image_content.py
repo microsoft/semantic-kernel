@@ -98,5 +98,3 @@ def test_image_content_xml_unsafe_payload_prompt_roundtrip():
     parsed_item = history.messages[0].items[0]
     assert isinstance(parsed_item, ImageContent)
     assert parsed_item.data == raw_payload
-
-

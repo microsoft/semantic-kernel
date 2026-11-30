@@ -313,4 +313,12 @@ def test_binary_content_xml_unsafe_payload_prompt_roundtrip():
     assert "data:application/octet-stream;base64,AAEC" in str(history.messages[0])
 
 
+def test_binary_content_raw_bytes_then_plain_text_assignment():
+    """Test assigning string to BinaryContent after initialization with raw bytes."""
+    content = BinaryContent(data=b"\xff")
+    assert content.data_uri == "data:text/plain;base64,/w=="
 
+    # Update with plain string; must not fail with base64 decode error
+    content.data = "plain text"
+    assert content.data == b"plain text"
+    assert content.data_uri == "data:text/plain;,plain text"
