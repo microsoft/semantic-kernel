@@ -392,7 +392,8 @@ async def test_invoke_stream_emits_tool_call_then_result_then_text(kernel_with_a
     assert yielded_text[0].name == agent.name
 
 
-async def test_invoke_stream_does_not_repeat_tool_call_text_in_thread(kernel: Kernel):
+@pytest.mark.parametrize("yield_tool_results", [True, False])
+async def test_invoke_stream_does_not_repeat_tool_call_text_in_thread(kernel: Kernel, yield_tool_results: bool):
     from typing import ClassVar
 
     from semantic_kernel.functions.kernel_function_decorator import kernel_function
@@ -404,6 +405,10 @@ async def test_invoke_stream_does_not_repeat_tool_call_text_in_thread(kernel: Ke
 
     class FakeStreamingChat(ChatCompletionClientBase):
         SUPPORTS_FUNCTION_CALLING: ClassVar[bool] = True
+        yield_tool_results: ClassVar[bool] = True
+
+        def _yield_function_result_messages(self, function_result_messages: list) -> bool:
+            return self.yield_tool_results and super()._yield_function_result_messages(function_result_messages)
 
         async def _inner_get_streaming_chat_message_contents(self, chat_history, settings, function_invoke_attempt=0):
             if chat_history.messages[-1].role != AuthorRole.TOOL:
@@ -422,6 +427,7 @@ async def test_invoke_stream_does_not_repeat_tool_call_text_in_thread(kernel: Ke
             else:
                 yield [StreamingChatMessageContent(role=AuthorRole.ASSISTANT, choice_index=0, content="It is sunny.")]
 
+    FakeStreamingChat.yield_tool_results = yield_tool_results
     kernel.add_service(FakeStreamingChat(ai_model_id="fake"))
     agent = ChatCompletionAgent(kernel=kernel, name="TestAgent", plugins={"Weather": WeatherPlugin()})
     thread = ChatHistoryAgentThread()
