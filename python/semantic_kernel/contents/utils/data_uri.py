@@ -169,12 +169,17 @@ class DataUri(KernelBaseModel, validate_assignment=True):
     @property
     def _effective_data_format(self) -> str | None:
         """The data format, inferring base64 for output serialization when needed."""
-        if self.data_format:
-            return self.data_format
-        raw = self.data_array.tobytes() if self.data_array is not None else self.data_bytes
-        if raw is not None and _should_encode_as_base64(raw):
+        if self.data_format and self.data_format.lower() == "base64":
             return "base64"
-        return None
+        raw = self.data_array.tobytes() if self.data_array is not None else self.data_bytes
+        if raw is not None:
+            if not self.data_format and _should_encode_as_base64(raw):
+                return "base64"
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return "base64"
+        return self.data_format
 
     def to_string(self, metadata: dict[str, str] | None = None) -> str:
         """Return the data uri as a string."""
@@ -200,15 +205,9 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             raw_bytes = self.data_array.tobytes()
             if is_base64:
                 return base64.b64encode(raw_bytes).decode("utf-8")
-            try:
-                return raw_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                return base64.b64encode(raw_bytes).decode("utf-8")
+            return raw_bytes.decode("utf-8")
         if self.data_bytes is not None:
             if is_base64:
                 return base64.b64encode(self.data_bytes).decode("utf-8")
-            try:
-                return self.data_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                return base64.b64encode(self.data_bytes).decode("utf-8")
+            return self.data_bytes.decode("utf-8")
         return ""

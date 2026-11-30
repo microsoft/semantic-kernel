@@ -371,3 +371,30 @@ def test_data_uri_string_assignment_after_binary_data():
     assert data_uri.data_format is None
     assert data_uri._effective_data_format is None
     assert data_uri.to_string() == "data:text/plain;,plain text"
+
+
+def test_data_uri_explicit_non_base64_format_with_binary_bytes_roundtrips():
+    """Test that explicit non-base64 format with non-UTF-8 bytes emits base64 label and round-trips correctly."""
+    data_uri = DataUri(data_bytes=b"\xff", mime_type="application/octet-stream", data_format="utf8")
+    assert data_uri.data_format == "utf8"
+    assert data_uri._effective_data_format == "base64"
+    serialized = data_uri.to_string()
+    assert serialized == "data:application/octet-stream;base64,/w=="
+
+    # Verify round-trip restores the original byte b'\xff' rather than corrupted string
+    roundtrip = DataUri.from_data_uri(serialized)
+    assert roundtrip.data_bytes == b"\xff"
+
+
+def test_data_uri_explicit_non_base64_format_with_binary_array_roundtrips():
+    """Test that explicit non-base64 format with binary ndarray emits base64 label and round-trips correctly."""
+    arr = np.array([255], dtype=np.uint8)
+    data_uri = DataUri(data_array=arr, mime_type="application/octet-stream", data_format="utf8")
+    assert data_uri.data_format == "utf8"
+    assert data_uri._effective_data_format == "base64"
+    serialized = data_uri.to_string()
+    assert serialized == "data:application/octet-stream;base64,/w=="
+
+    # Verify round-trip restores the original byte b'\xff'
+    roundtrip = DataUri.from_data_uri(serialized)
+    assert roundtrip.data_bytes == b"\xff"
