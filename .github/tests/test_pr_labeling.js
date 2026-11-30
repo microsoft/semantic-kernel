@@ -113,16 +113,25 @@ describe('Title prefixes', () => {
 
   it('updates a PR title from its current labels', async () => {
     const updates = [];
+    let title = 'Fix bug';
     const github = {
       rest: {
         pulls: {
-          get: async () => ({ data: { title: 'Fix bug', labels: [{ name: 'python' }, { name: '.NET' }] } }),
-          update: async (params) => updates.push(params),
+          get: async () => ({ data: { title, labels: [{ name: 'python' }, { name: '.NET' }] } }),
+          update: async (params) => {
+            updates.push(params);
+            title = params.title;
+          },
         },
       },
     };
     const result = await syncTitleFromLabels({ github, context: { repo }, core, kind: 'pull_request', number: 7 });
     assert.equal(result.newTitle, '.Net: Python: Fix bug');
+    const repeatedResult = await syncTitleFromLabels({
+      github, context: { repo }, core, kind: 'pull_request', number: 7,
+    });
+    assert.equal(repeatedResult.updated, false);
+    assert.equal(repeatedResult.newTitle, '.Net: Python: Fix bug');
     assert.deepEqual(updates, [{ ...repo, pull_number: 7, title: '.Net: Python: Fix bug' }]);
   });
 

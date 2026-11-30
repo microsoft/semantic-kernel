@@ -11,14 +11,26 @@ function escapeRegExp(value) {
 }
 
 function addTitlePrefix(title, prefix) {
-  if (title.startsWith(`${prefix}: `)) {
-    return title;
+  const knownPrefixes = Object.values(PREFIX_LABELS);
+  const prefixPattern = knownPrefixes.map(escapeRegExp).join('|');
+  const leadingPrefix = new RegExp(`^(${prefixPattern}):\\s*`, 'i');
+  const prefixes = [];
+  let remainder = title;
+
+  while (true) {
+    const match = remainder.match(leadingPrefix);
+    if (!match) {
+      break;
+    }
+    prefixes.push(knownPrefixes.find((knownPrefix) =>
+      knownPrefix.toLowerCase() === match[1].toLowerCase()));
+    remainder = remainder.slice(match[0].length);
   }
-  // If the first word is the prefix in another case, normalize its case.
-  const leadingPrefix = new RegExp(`^${escapeRegExp(prefix)}`, 'i');
-  if (leadingPrefix.test(title)) {
-    return title.replace(leadingPrefix, prefix);
+
+  if (prefixes.some((existingPrefix) => existingPrefix.toLowerCase() === prefix.toLowerCase())) {
+    return `${prefixes.join(': ')}: ${remainder}`;
   }
+
   return `${prefix}: ${title}`;
 }
 
