@@ -227,3 +227,33 @@ def test_hash_with_nested_dict_arguments():
     assert hash(fc) == hash(same)
     assert hash(fc) != hash(other)
     assert len({fc, same, other}) == 2
+
+
+def _colliding_sets():
+    first = set()
+    second = set()
+    for value in (0, 8, 16, 24):
+        first.add(value)
+    for value in (24, 16, 8, 0):
+        second.add(value)
+    return first, second
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda s: {"values": s},
+        lambda s: {"outer": {"values": s}},
+        lambda s: {"outer": [s, {"inner": s}]},
+        lambda s: {"outer": ({"x": [s]},)},
+    ],
+)
+def test_hash_with_sets_in_different_order(build):
+    first, second = _colliding_sets()
+    assert list(first) != list(second)
+    fc = FunctionCallContent(id="test", name="Test-Function", arguments=build(first))
+    same = FunctionCallContent(id="test", name="Test-Function", arguments=build(second))
+    assert fc == same
+    assert hash(fc) == hash(same)
+    assert same in {fc}
+    assert {fc: 1}[same] == 1

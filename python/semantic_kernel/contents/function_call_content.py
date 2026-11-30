@@ -32,6 +32,16 @@ _T = TypeVar("_T", bound="FunctionCallContent")
 EMPTY_VALUES: Final[list[str | None]] = ["", "{}", None]
 
 
+def _order_independent(value: Any) -> Any:
+    if isinstance(value, (set, frozenset)):
+        return frozenset(make_hashable(_order_independent(item)) for item in value)
+    if isinstance(value, dict):
+        return {key: _order_independent(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_order_independent(item) for item in value]
+    return value
+
+
 class FunctionCallContent(KernelContent):
     """Class to hold a function call response."""
 
@@ -227,7 +237,11 @@ class FunctionCallContent(KernelContent):
 
     def __hash__(self) -> int:
         """Return the hash of the function call content."""
-        args_hashable = make_hashable(dict(self.arguments)) if isinstance(self.arguments, Mapping) else self.arguments
+        args_hashable = (
+            make_hashable(_order_independent(dict(self.arguments)))
+            if isinstance(self.arguments, Mapping)
+            else self.arguments
+        )
         return hash((
             self.tag,
             self.id,
