@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import json
+import typing
 from collections.abc import Mapping, MutableMapping, MutableSequence, Sequence
 from enum import Enum
 from typing import Annotated, Any, ClassVar, Literal, Optional, Union
@@ -302,6 +303,25 @@ def test_build_sequence_and_mapping_with_structured_output():
         "type": "object",
         "additionalProperties": False,
         "description": "lookup table",
+    }
+
+
+def test_build_bare_typing_aliases():
+    assert KernelJsonSchemaBuilder.build(typing.List) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(typing.Set) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(typing.Sequence, "items") == {
+        "type": "array",
+        "description": "items",
+    }
+    assert KernelJsonSchemaBuilder.build(typing.MutableSequence) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(typing.Dict) == {"type": "object"}
+    assert KernelJsonSchemaBuilder.build(typing.Mapping, "counts") == {
+        "type": "object",
+        "description": "counts",
+    }
+    assert KernelJsonSchemaBuilder.build(typing.MutableMapping, structured_output=True) == {
+        "type": "object",
+        "additionalProperties": False,
     }
 
 

@@ -187,6 +187,11 @@ class KernelJsonSchemaBuilder:
 
         schema: dict[str, Any] = {}
         if origin is list or origin is set or origin is Sequence or origin is MutableSequence:
+            if not args:
+                schema = {"type": "array"}
+                if description:
+                    schema["description"] = description
+                return schema
             item_type = args[0]
             schema = {
                 "type": "array",
@@ -196,6 +201,13 @@ class KernelJsonSchemaBuilder:
                 schema["description"] = description
             return schema
         if origin is dict or origin is Mapping or origin is MutableMapping:
+            if len(args) < 2:
+                schema = {"type": "object"}
+                if description:
+                    schema["description"] = description
+                if structured_output:
+                    schema["additionalProperties"] = False
+                return schema
             _, value_type = args
             additional_properties = cls.build(value_type, structured_output=structured_output)
             if additional_properties == {"type": "object"}:
