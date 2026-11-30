@@ -577,6 +577,7 @@ async def test_azure_ai_inference_streaming_chat_completion_with_function_choice
     kernel: Kernel,
     chat_history: ChatHistory,
     mock_azure_ai_inference_streaming_chat_completion_response_with_tool_call,
+    mock_azure_ai_inference_streaming_chat_completion_response,
     decorated_native_function,
 ) -> None:
     """Test streaming completion of AzureAIInferenceChatCompletion with function choice behavior."""
@@ -588,7 +589,10 @@ async def test_azure_ai_inference_streaming_chat_completion_with_function_choice
     )
     settings.function_choice_behavior.maximum_auto_invoke_attempts = 1
 
-    mock_complete.return_value = mock_azure_ai_inference_streaming_chat_completion_response_with_tool_call
+    mock_complete.side_effect = [
+        mock_azure_ai_inference_streaming_chat_completion_response_with_tool_call,
+        mock_azure_ai_inference_streaming_chat_completion_response,
+    ]
 
     kernel.add_function(plugin_name="TestPlugin", function=decorated_native_function)
 
@@ -602,7 +606,7 @@ async def test_azure_ai_inference_streaming_chat_completion_with_function_choice
         all_messages.extend(messages)
 
     # Assert the number of total messages
-    assert len(all_messages) == 2, f"Expected 2 messages, got {len(all_messages)}"
+    assert len(all_messages) == 3, f"Expected 3 messages, got {len(all_messages)}"
 
     # Validate the first message
     assert all_messages[0].role == "assistant", f"Unexpected role for first message: {all_messages[0].role}"
@@ -615,6 +619,12 @@ async def test_azure_ai_inference_streaming_chat_completion_with_function_choice
     assert all_messages[1].role == "tool", f"Unexpected role for second message: {all_messages[1].role}"
     assert all_messages[1].content == "", f"Unexpected content for second message: {all_messages[1].content}"
     assert all_messages[1].finish_reason is None
+
+    # The auto invoke limit is reached, so a final request without function calling streams the answer
+    assert mock_complete.call_count == 2
+    assert "tools" not in mock_complete.call_args.kwargs
+    assert all_messages[2].role == "assistant", f"Unexpected role for third message: {all_messages[2].role}"
+    assert all_messages[2].content == "Hello", f"Unexpected content for third message: {all_messages[2].content}"
 
 
 @pytest.mark.parametrize(
