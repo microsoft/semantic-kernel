@@ -1,0 +1,23 @@
+# Read-only trigger for devflow-pr-review.yml.
+#
+# This workflow runs from the pull request's own workflow files with a read-only token. It does
+# not check out code or produce outputs. Its completion starts devflow-pr-review.yml through
+# workflow_run, which always runs from the default branch and resolves the PR through the API.
+# It is separate from label-pr-trigger.yml because workflow_run does not expose the PR action.
+
+name: DevFlow PR Review trigger
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+
+permissions: {}
+
+jobs:
+  trigger:
+    name: Request DevFlow PR review
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Requesting DevFlow PR review."
