@@ -13,6 +13,7 @@ from typing_extensions import deprecated
 from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR
 from semantic_kernel.contents.const import FUNCTION_CALL_CONTENT_TAG, ContentTypes
 from semantic_kernel.contents.kernel_content import KernelContent
+from semantic_kernel.contents.utils.hashing import make_hashable
 from semantic_kernel.exceptions import (
     ContentAdditionException,
     ContentInitializationError,
@@ -29,6 +30,16 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T", bound="FunctionCallContent")
 
 EMPTY_VALUES: Final[list[str | None]] = ["", "{}", None]
+
+
+def _order_independent(value: Any) -> Any:
+    if isinstance(value, (set, frozenset)):
+        return frozenset(make_hashable(_order_independent(item)) for item in value)
+    if isinstance(value, dict):
+        return {key: _order_independent(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_order_independent(item) for item in value]
+    return value
 
 
 class FunctionCallContent(KernelContent):
@@ -226,7 +237,11 @@ class FunctionCallContent(KernelContent):
 
     def __hash__(self) -> int:
         """Return the hash of the function call content."""
-        args_hashable = frozenset(self.arguments.items()) if isinstance(self.arguments, Mapping) else None
+        args_hashable = (
+            make_hashable(_order_independent(dict(self.arguments)))
+            if isinstance(self.arguments, Mapping)
+            else self.arguments
+        )
         return hash((
             self.tag,
             self.id,
