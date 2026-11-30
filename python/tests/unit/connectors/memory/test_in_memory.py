@@ -247,6 +247,22 @@ async def test_get(collection):
     assert result["content"] == record["content"]
 
 
+async def test_search_with_strict_pydantic_record(definition, record_type):
+    class StrictRecord(record_type):
+        model_config = ConfigDict(extra="forbid")
+
+    collection = InMemoryCollection(collection_name="test", record_type=StrictRecord, definition=definition)
+    vector = [1.0, 0.0, 0.0, 0.0, 0.0]
+    record = StrictRecord(id="first", content="first content", vector=vector)
+    await collection.upsert(record)
+
+    results = await collection.search(vector=vector, include_vectors=True)
+    hits = [hit async for hit in results.results]
+    assert [hit.record for hit in hits] == [record]
+    assert hits[0].score == 1.0
+    assert await collection.get("first", include_vectors=True) == record
+
+
 async def test_get_missing(collection):
     result = await collection.get("testid")
     assert result is None
