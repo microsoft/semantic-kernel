@@ -748,7 +748,10 @@ class InMemoryCollection(
                 ),
                 total_count=len(return_records) if options and options.include_total_count else None,
             )
-        return KernelSearchResults(results=empty_generator())
+        return KernelSearchResults(
+            results=empty_generator(),
+            total_count=0 if options and options.include_total_count else None,
+        )
 
     async def _generate_return_list(
         self, return_records: dict[TKey, float], options: VectorSearchOptions | None
