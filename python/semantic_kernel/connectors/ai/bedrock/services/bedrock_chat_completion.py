@@ -176,15 +176,16 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
             if message.role == AuthorRole.SYSTEM:
                 continue
             formatted_message = MESSAGE_CONVERTERS[message.role](message)
-            if messages and messages[-1][role_key] == formatted_message[role_key]:
+            # The converters always emit Converse's fixed "role"/"content" keys; role_key/content_key are unused.
+            if messages and messages[-1]["role"] == formatted_message["role"]:
                 # The Bedrock Converse API requires that consecutive messages with the same role be
                 # combined into a single message. In particular, SK emits one tool message per parallel
                 # tool result (all mapped to the "user" role), which Bedrock rejects unless every
                 # toolResult block for an assistant turn is grouped in a single user message.
                 # Build a new combined content list rather than mutating the previous message in place.
-                messages[-1][content_key] = [
-                    *messages[-1][content_key],
-                    *formatted_message[content_key],
+                messages[-1]["content"] = [
+                    *messages[-1]["content"],
+                    *formatted_message["content"],
                 ]
             else:
                 messages.append(formatted_message)

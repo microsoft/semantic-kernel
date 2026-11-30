@@ -207,22 +207,28 @@ def test_prepare_chat_history_for_request_merges_parallel_tool_results(mock_clie
     assert tool_result_ids == ["call_1", "call_2"]
 
 
+@pytest.mark.parametrize(
+    "key_overrides",
+    [{}, {"role_key": "author"}, {"content_key": "parts"}],
+    ids=["default_keys", "custom_role_key", "custom_content_key"],
+)
 @patch.object(boto3, "client", return_value=Mock())
 def test_prepare_chat_history_for_request_merges_consecutive_same_role_messages(
-    mock_client, bedrock_unit_test_env
+    mock_client, key_overrides, bedrock_unit_test_env
 ) -> None:
     """Test that consecutive same-role messages are merged even without tool content.
 
     The merge applies to any consecutive messages mapping to the same Bedrock role, not just
     tool-related ones, so two consecutive user text messages collapse into a single user
-    message whose content preserves both text blocks in order.
+    message whose content preserves both text blocks in order. The Bedrock converters always
+    emit the fixed "role"/"content" keys, so custom role_key/content_key values give the same result.
     """
     chat_history = ChatHistory()
     chat_history.add_user_message("First question.")
     chat_history.add_user_message("Second question.")
 
     bedrock_chat_completion = BedrockChatCompletion()
-    parsed_chat_history = bedrock_chat_completion._prepare_chat_history_for_request(chat_history)
+    parsed_chat_history = bedrock_chat_completion._prepare_chat_history_for_request(chat_history, **key_overrides)
 
     assert len(parsed_chat_history) == 1
     merged_message = parsed_chat_history[0]
