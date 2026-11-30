@@ -363,3 +363,96 @@ async def test_run_operation_blocks_server_variable_ssrf_before_request():
         await runner.run_operation(operation, {"api_server": "169.254.169.254"}, None)
 
     runner.http_client.request.assert_not_called()
+
+
+def test_build_json_object_omits_absent_optional_object():
+    runner = OpenApiRunner({})
+    street = Mock()
+    street.name = "street"
+    street.type = "string"
+    street.is_required = True
+    street.properties = []
+    city = Mock()
+    city.name = "city"
+    city.type = "string"
+    city.is_required = False
+    city.properties = []
+    address = Mock()
+    address.name = "address"
+    address.type = "object"
+    address.is_required = False
+    address.properties = [street, city]
+    full_name = Mock()
+    full_name.name = "name"
+    full_name.type = "string"
+    full_name.is_required = True
+    full_name.properties = []
+    arguments = {"name": "Alice"}
+    result = runner.build_json_object([full_name, address], arguments)
+    assert result == {"name": "Alice"}
+    assert "address" not in result
+
+
+def test_build_json_object_optional_object_present_missing_required_child():
+    runner = OpenApiRunner({})
+    street = Mock()
+    street.name = "street"
+    street.type = "string"
+    street.is_required = True
+    street.properties = []
+    city = Mock()
+    city.name = "city"
+    city.type = "string"
+    city.is_required = False
+    city.properties = []
+    address = Mock()
+    address.name = "address"
+    address.type = "object"
+    address.is_required = False
+    address.properties = [street, city]
+    arguments = {"city": "Berlin"}
+    with pytest.raises(FunctionExecutionException, match="No argument is found for the 'street' payload property."):
+        runner.build_json_object([address], arguments)
+
+
+def test_build_json_object_optional_object_present_with_required_child():
+    runner = OpenApiRunner({})
+    street = Mock()
+    street.name = "street"
+    street.type = "string"
+    street.is_required = True
+    street.properties = []
+    city = Mock()
+    city.name = "city"
+    city.type = "string"
+    city.is_required = False
+    city.properties = []
+    address = Mock()
+    address.name = "address"
+    address.type = "object"
+    address.is_required = False
+    address.properties = [street, city]
+    arguments = {"street": "1 Main St"}
+    result = runner.build_json_object([address], arguments)
+    assert result == {"address": {"street": "1 Main St"}}
+
+
+def test_build_json_object_omits_optional_object_with_required_descendant():
+    runner = OpenApiRunner({})
+    lat = Mock()
+    lat.name = "lat"
+    lat.type = "string"
+    lat.is_required = True
+    lat.properties = []
+    geo = Mock()
+    geo.name = "geo"
+    geo.type = "object"
+    geo.is_required = True
+    geo.properties = [lat]
+    address = Mock()
+    address.name = "address"
+    address.type = "object"
+    address.is_required = False
+    address.properties = [geo]
+    result = runner.build_json_object([address], {})
+    assert result == {}

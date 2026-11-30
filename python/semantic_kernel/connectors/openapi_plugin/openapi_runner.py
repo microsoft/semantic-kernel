@@ -85,24 +85,62 @@ class OpenApiRunner:
         return argument, argument
 
     def build_json_object(self, properties, arguments, property_namespace=None):
-        """Build the JSON payload object."""
-        result = {}
+        """Build the JSON payload object.
 
+        The request body root is always materialized, so its required properties are
+        enforced. A nested object is materialized only when it is required or at least
+        one of its descendants has a provided value: an optional object with no provided
+        descendants is omitted entirely, and required children are enforced only on a
+        materialized object.
+        """
+        result = {}
         for property_metadata in properties:
-            argument_name = self.get_argument_name_for_payload(property_metadata.name, property_namespace)
-            if property_metadata.type == "object":
-                node = self.build_json_object(property_metadata.properties, arguments, argument_name)
-                result[property_metadata.name] = node
-                continue
-            property_value = arguments.get(argument_name)
-            if property_value is not None:
-                result[property_metadata.name] = property_value
-                continue
-            if property_metadata.is_required:
-                raise FunctionExecutionException(
-                    f"No argument is found for the '{property_metadata.name}' payload property."
-                )
+            value, included = self._build_payload_property(
+                property_metadata, arguments, property_namespace, parent_materialized=True
+            )
+            if included:
+                result[property_metadata.name] = value
         return result
+
+    def _build_payload_property(self, property_metadata, arguments, property_namespace, parent_materialized):
+        """Build a single payload property, returning a (value, included) pair.
+
+        included is False when the property has no provided value and should be left out
+        of its parent object. A missing required property raises only when its parent
+        object is materialized.
+        """
+        argument_name = self.get_argument_name_for_payload(property_metadata.name, property_namespace)
+        if property_metadata.type == "object":
+            materialized = (parent_materialized and property_metadata.is_required) or self._has_provided_descendant(
+                property_metadata, arguments, argument_name
+            )
+            if not materialized:
+                return None, False
+            node = {}
+            for child in property_metadata.properties:
+                child_value, child_included = self._build_payload_property(child, arguments, argument_name, True)
+                if child_included:
+                    node[child.name] = child_value
+            return node, True
+        property_value = arguments.get(argument_name)
+        if property_value is not None:
+            return property_value, True
+        if parent_materialized and property_metadata.is_required:
+            raise FunctionExecutionException(
+                f"No argument is found for the '{property_metadata.name}' payload property."
+            )
+        return None, False
+
+    def _has_provided_descendant(self, property_metadata, arguments, property_namespace):
+        """Return True when any leaf below this object has a provided argument value."""
+        for child in property_metadata.properties:
+            argument_name = self.get_argument_name_for_payload(child.name, property_namespace)
+            if child.type == "object":
+                if self._has_provided_descendant(child, arguments, argument_name):
+                    return True
+            elif arguments.get(argument_name) is not None:
+                return True
+        return False
 
     def build_operation_payload(
         self, operation: RestApiOperation, arguments: KernelArguments
