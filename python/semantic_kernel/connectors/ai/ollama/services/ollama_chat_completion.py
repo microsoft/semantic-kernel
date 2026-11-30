@@ -29,6 +29,7 @@ from semantic_kernel.contents import AuthorRole
 from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import CMC_ITEM_TYPES, ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
+from semantic_kernel.contents.function_result_content import FunctionResultContent
 from semantic_kernel.contents.streaming_chat_message_content import STREAMING_CMC_ITEM_TYPES as STREAMING_ITEM_TYPES
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
@@ -122,7 +123,17 @@ class OllamaChatCompletion(OllamaBase, ChatCompletionClientBase):
         role_key: str = "role",
         content_key: str = "content",
     ) -> list[Message]:
-        return [MESSAGE_CONVERTERS[message.role](message) for message in chat_history.messages]
+        """Format history with one Ollama tool message per function result."""
+        messages: list[Message] = []
+        for message in chat_history.messages:
+            converter = MESSAGE_CONVERTERS[message.role]
+            if message.role == AuthorRole.TOOL:
+                results = [item for item in message.items if isinstance(item, FunctionResultContent)]
+                if results:
+                    messages.extend(converter(message.model_copy(update={"items": [result]})) for result in results)
+                    continue
+            messages.append(converter(message))
+        return messages
 
     @override
     def _verify_function_choice_settings(self, settings: "PromptExecutionSettings") -> None:
