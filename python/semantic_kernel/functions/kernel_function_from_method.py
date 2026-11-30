@@ -176,7 +176,7 @@ class KernelFunctionFromMethod(KernelFunction):
                 continue
             if param.name in context.arguments:
                 value: Any = context.arguments[param.name]
-                accepts_none = not param.is_required and param.default_value is None
+                accepts_none = param.is_nullable or (not param.is_required and param.default_value is None)
                 if (
                     not (value is None and accepts_none)
                     and param.type_

@@ -700,6 +700,24 @@ async def test_explicit_none_for_optional_parameters_is_not_coerced(kernel: Kern
     assert res.value == (3, "x", None)
 
 
+async def test_explicit_none_for_nullable_parameters_with_non_none_default(kernel: Kernel):
+    @kernel_function
+    def func_nullable_default(
+        label: str | None = "fallback",
+        count: int | None = 5,
+        note: Annotated[str | None, "A note"] = "n",
+    ) -> Any:
+        return (label, count, note)
+
+    func = kernel.add_function(plugin_name="test", function=func_nullable_default)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label=None, count=None, note=None))
+    assert res.value == (None, None, None)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label="x", count="7"))
+    assert res.value == ("x", 7, "n")
+
+
 async def test_explicit_none_for_non_optional_parameters_raises(kernel: Kernel):
     @kernel_function
     def func_required(count: int) -> int:
