@@ -381,12 +381,12 @@ public sealed class WebFileDownloadPluginTests : IDisposable
     }
 
     [Theory]
-    [InlineData("http://127.0.0.1/file")]
-    [InlineData("http://10.0.0.1/file")]
-    [InlineData("http://169.254.169.254/latest/meta-data")]
-    [InlineData("http://[::1]/file")]
-    [InlineData("http://[::ffff:169.254.169.254]/file")]
-    public async Task DownloadRejectsNonPublicIpAddressesAsync(string url)
+    [InlineData("http://127.0.0.1/file", "loopback")]
+    [InlineData("http://10.0.0.1/file", "private (RFC1918)")]
+    [InlineData("http://169.254.169.254/latest/meta-data", "link-local")]
+    [InlineData("http://[::1]/file", "loopback")]
+    [InlineData("http://[::ffff:169.254.169.254]/file", "link-local")]
+    public async Task DownloadRejectsNonPublicIpAddressesAsync(string url, string expectedCategory)
     {
         var requests = 0;
         using var handler = new CallbackHandler(() =>
@@ -408,7 +408,8 @@ public sealed class WebFileDownloadPluginTests : IDisposable
             var error = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => plugin.DownloadToFileAsync(uri, Path.Combine(directory, "file.txt")));
 
-            Assert.Contains(nameof(WebFileDownloadPlugin.AllowPrivateNetworkAccess), error.Message);
+            Assert.Contains($"host resolves to a {expectedCategory} address", error.Message);
+            Assert.DoesNotContain("built-in HTTP client", error.Message);
             Assert.Equal(0, requests);
             Assert.False(File.Exists(Path.Combine(directory, "file.txt")));
         }
