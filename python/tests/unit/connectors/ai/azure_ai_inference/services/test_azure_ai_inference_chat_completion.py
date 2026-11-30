@@ -148,6 +148,37 @@ async def test_azure_ai_inference_chat_completion(
     [AzureAIInferenceChatCompletion.__name__],
     indirect=True,
 )
+@pytest.mark.parametrize(
+    ("service_finish_reason", "expected_finish_reason"),
+    [("model_length", FinishReason.LENGTH), ("an_unknown_reason", None)],
+)
+@patch.object(ChatCompletionsClient, "complete", new_callable=AsyncMock)
+async def test_azure_ai_inference_chat_completion_with_finish_reason_outside_the_enum(
+    mock_complete,
+    service_finish_reason,
+    expected_finish_reason,
+    azure_ai_inference_service,
+    chat_history: ChatHistory,
+    mock_azure_ai_inference_chat_completion_response,
+) -> None:
+    """Test that a finish reason that FinishReason does not define does not fail the response."""
+    chat_history.add_user_message("Hello")
+    mock_azure_ai_inference_chat_completion_response.choices[0].finish_reason = service_finish_reason
+    mock_complete.return_value = mock_azure_ai_inference_chat_completion_response
+
+    responses = await azure_ai_inference_service.get_chat_message_contents(
+        chat_history=chat_history, settings=AzureAIInferenceChatPromptExecutionSettings()
+    )
+
+    assert responses[0].content == "Hello"
+    assert responses[0].finish_reason == expected_finish_reason
+
+
+@pytest.mark.parametrize(
+    "azure_ai_inference_service",
+    [AzureAIInferenceChatCompletion.__name__],
+    indirect=True,
+)
 @patch.object(ChatCompletionsClient, "complete", new_callable=AsyncMock)
 async def test_azure_ai_inference_chat_completion_with_standard_parameters(
     mock_complete,
@@ -715,6 +746,43 @@ async def test_azure_ai_inference_streaming_response_format_json_schema(
     assert schema["properties"]["bar"]["type"] == "boolean"
     assert kwargs["stream"] is True
     assert kwargs["model"] == model_id
+
+
+@pytest.mark.parametrize(
+    "azure_ai_inference_service",
+    [AzureAIInferenceChatCompletion.__name__],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("service_finish_reason", "expected_finish_reason"),
+    [("model_length", FinishReason.LENGTH), ("an_unknown_reason", None)],
+)
+@patch.object(ChatCompletionsClient, "complete", new_callable=AsyncMock)
+async def test_azure_ai_inference_streaming_chat_completion_with_finish_reason_outside_the_enum(
+    mock_complete,
+    service_finish_reason,
+    expected_finish_reason,
+    azure_ai_inference_service,
+    chat_history: ChatHistory,
+    mock_azure_ai_inference_streaming_chat_completion_response,
+) -> None:
+    """Test that a streamed finish reason that FinishReason does not define does not fail the stream."""
+    chat_history.add_user_message("Hello")
+    for update in mock_azure_ai_inference_streaming_chat_completion_response.__aiter__.return_value:
+        for choice in update.choices:
+            choice.finish_reason = service_finish_reason
+    mock_complete.return_value = mock_azure_ai_inference_streaming_chat_completion_response
+
+    messages = [
+        message
+        async for chunk in azure_ai_inference_service.get_streaming_chat_message_contents(
+            chat_history, AzureAIInferenceChatPromptExecutionSettings()
+        )
+        for message in chunk
+    ]
+
+    assert messages[0].content == "Hello"
+    assert messages[0].finish_reason == expected_finish_reason
 
 
 # endregion streaming chat completion
