@@ -31,6 +31,23 @@ def test_init_with_val():
     assert isinstance(named_arg_block.value, ValBlock)
 
 
+@mark.parametrize(
+    ("content", "expected"),
+    [
+        ('test="it\'s ready"', "it's ready"),
+        ("test='say \"hi\"'", 'say "hi"'),
+    ],
+    ids=["apostrophe_in_double_quotes", "double_quote_in_single_quotes"],
+)
+def test_init_with_val_containing_other_quote_char(content, expected):
+    # A quoted value follows the same rules as a ValBlock, so it may contain
+    # the other quote character.
+    named_arg_block = NamedArgBlock(content=content)
+    assert named_arg_block.name == "test"
+    assert isinstance(named_arg_block.value, ValBlock)
+    assert named_arg_block.value.value == expected
+
+
 def test_type_property():
     named_arg_block = NamedArgBlock(content="test=$test_var")
     assert named_arg_block.type == BlockTypes.NAMED_ARG

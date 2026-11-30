@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import logging
-from re import compile
+from re import S, compile
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from pydantic import model_validator
@@ -18,9 +18,13 @@ if TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
-NAMED_ARG_REGEX = r"^(?P<name>[0-9A-Za-z_]+)[=]{1}(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|(?P<quote>[\"'])(?P<val>.[^\"^']*)(?P=quote))$"  # noqa: E501
+# The quoted value uses the same greedy match as ValBlock, so it may contain the other
+# quote character (e.g. arg="it's ready"). Unlike a ValBlock it cannot be empty.
+NAMED_ARG_REGEX = (
+    r"^(?P<name>[0-9A-Za-z_]+)[=]{1}(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|(?P<quote>[\"'])(?P<val>.+)(?P=quote))$"
+)
 
-NAMED_ARG_MATCHER = compile(NAMED_ARG_REGEX)
+NAMED_ARG_MATCHER = compile(NAMED_ARG_REGEX, flags=S)
 
 
 class NamedArgBlock(Block):

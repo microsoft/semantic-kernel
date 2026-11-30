@@ -57,7 +57,7 @@ def test_it_parses_val_blocks(template, content):
         ("f", "f"),
         (" x ", "x"),
         ("foo", "foo"),
-        ("a.b ", "a.b"),
+        ("fo.o ", "fo.o"),
         (" f.oo", "f.oo"),
         (" bar ", "bar"),
     ],
@@ -148,6 +148,8 @@ def test_named_args_with_spaces_in_quoted_values():
         ('plugin.function arg1="a b"', 'arg1="a b"'),
         ("plugin.function 'positional value' arg2='a b'", "arg2='a b'"),
         ("plugin.function arg1=$var arg2='a b'", "arg2='a b'"),
+        ('plugin.function arg1="it\'s ready"', 'arg1="it\'s ready"'),
+        ("plugin.function arg1='say \"hi\"'", "arg1='say \"hi\"'"),
     ],
 )
 def test_named_args_with_spaces_variants(template, expected_content):
