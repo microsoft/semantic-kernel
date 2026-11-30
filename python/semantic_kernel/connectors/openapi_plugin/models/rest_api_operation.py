@@ -463,6 +463,7 @@ class RestApiOperation:
         properties: list["RestApiPayloadProperty"],
         enable_namespacing: bool = False,
         root_property_name: bool | None = None,
+        ancestors_required: bool = True,
     ) -> list["RestApiParameter"]:
         parameters: list[RestApiParameter] = []
         for property in properties:
@@ -472,7 +473,11 @@ class RestApiOperation:
                     RestApiParameter(
                         name=parameter_name,
                         type=property.type,
-                        is_required=property.is_required,
+                        # A nested field is a required parameter only when its whole parent
+                        # chain is required. A required field inside an optional object stays
+                        # optional so the operation can still be invoked without that object;
+                        # the payload builder enforces it only when the object is present.
+                        is_required=property.is_required and ancestors_required,
                         location=RestApiParameterLocation.BODY,
                         style=RestApiParameterStyle.SIMPLE,
                         description=property.description,
@@ -487,7 +492,12 @@ class RestApiOperation:
                     nested_properties = property.properties
 
                 parameters.extend(
-                    self._get_parameters_from_payload_metadata(nested_properties, enable_namespacing, parameter_name)
+                    self._get_parameters_from_payload_metadata(
+                        nested_properties,
+                        enable_namespacing,
+                        parameter_name,
+                        ancestors_required and property.is_required,
+                    )
                 )
         return parameters
 

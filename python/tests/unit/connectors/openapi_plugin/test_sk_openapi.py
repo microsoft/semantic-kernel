@@ -1,9 +1,10 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import os
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
 
+import httpx
 import pytest
 import yaml
 from openapi_core import Spec
@@ -26,8 +27,14 @@ from semantic_kernel.connectors.openapi_plugin.models.rest_api_payload_property 
 from semantic_kernel.connectors.openapi_plugin.openapi_function_execution_parameters import (
     OpenAPIFunctionExecutionParameters,
 )
-from semantic_kernel.connectors.openapi_plugin.openapi_manager import OpenApiParser, OpenApiRunner, RestApiOperation
+from semantic_kernel.connectors.openapi_plugin.openapi_manager import (
+    OpenApiParser,
+    OpenApiRunner,
+    RestApiOperation,
+    create_functions_from_openapi,
+)
 from semantic_kernel.exceptions import FunctionExecutionException
+from semantic_kernel.functions.kernel_arguments import KernelArguments
 
 directory = os.path.dirname(os.path.realpath(__file__))
 openapi_document = directory + "/openapi.yaml"
@@ -1133,3 +1140,119 @@ def test_invalid_server_url_override():
 def test_invalid_server_url_validation_allowed_base_url():
     with pytest.raises(ValueError, match="Invalid allowed_base_urls: invalid_url"):
         OpenAPIFunctionExecutionParameters(server_url_validation_allowed_base_urls=["invalid_url"])
+
+
+def test_get_payload_parameters_nested_required_under_optional_object_is_optional():
+    # address is optional, so its required child street must NOT become a globally required
+    # parameter. Otherwise the generated function can never be invoked without address, which
+    # is the exact rejection the maintainer reported.
+    street = RestApiPayloadProperty(name="street", type="string", properties=[], is_required=True)
+    city = RestApiPayloadProperty(name="city", type="string", properties=[], is_required=False)
+    address = RestApiPayloadProperty(name="address", type="object", properties=[street, city], is_required=False)
+    request_body = RestApiPayload(media_type="application/json", properties=[address])
+    operation = RestApiOperation(
+        id="test", method="POST", servers=["https://example.com/"], path="/resource", request_body=request_body
+    )
+    params = {
+        p.name: p.is_required
+        for p in operation.get_payload_parameters(
+            operation, use_parameters_from_metadata=True, enable_namespacing=False
+        )
+    }
+    assert params["street"] is False
+    assert params["city"] is False
+
+
+def test_get_payload_parameters_nested_required_under_required_object_is_required():
+    # address is required, so its required child street is a required parameter too.
+    street = RestApiPayloadProperty(name="street", type="string", properties=[], is_required=True)
+    city = RestApiPayloadProperty(name="city", type="string", properties=[], is_required=False)
+    address = RestApiPayloadProperty(name="address", type="object", properties=[street, city], is_required=True)
+    request_body = RestApiPayload(media_type="application/json", properties=[address])
+    operation = RestApiOperation(
+        id="test", method="POST", servers=["https://example.com/"], path="/resource", request_body=request_body
+    )
+    params = {
+        p.name: p.is_required
+        for p in operation.get_payload_parameters(
+            operation, use_parameters_from_metadata=True, enable_namespacing=False
+        )
+    }
+    assert params["street"] is True
+    assert params["city"] is False
+
+
+OPTIONAL_OBJECT_OPENAPI_SPEC = """
+openapi: 3.0.0
+info:
+  title: Users API
+  version: 1.0.0
+servers:
+  - url: https://example.com
+paths:
+  /users:
+    post:
+      summary: Create a user
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                address:
+                  type: object
+                  required:
+                    - street
+                  properties:
+                    street:
+                      type: string
+                    city:
+                      type: string
+      responses:
+        "200":
+          description: OK
+"""
+
+
+@patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock)
+async def test_create_user_required_field_under_optional_object_end_to_end(mock_request, kernel, tmp_path):
+    # End-to-end against the generated kernel function: a required field (street) under an
+    # optional object (address) must not block invoking the function without that object, and
+    # must still be enforced once the object is present.
+    spec_file = tmp_path / "users.yaml"
+    spec_file.write_text(OPTIONAL_OBJECT_OPENAPI_SPEC)
+
+    functions = create_functions_from_openapi(
+        plugin_name="users",
+        openapi_document_path=str(spec_file),
+        execution_settings=None,
+    )
+    create_user = next(f for f in functions if f.metadata.name == "createUser")
+
+    # (a) street is optional because its parent object address is optional.
+    street_param = next(p for p in create_user.metadata.parameters if p.name == "street")
+    assert street_param.is_required is False
+
+    response = MagicMock()
+    response.raise_for_status = MagicMock(return_value=None)
+    response.text = "{}"
+    mock_request.return_value = response
+
+    # (b) invoking with only name (address, street, city all omitted) must not raise and must
+    # not send an address key in the JSON body.
+    await create_user.invoke(kernel=kernel, arguments=KernelArguments(name="Ada"))
+    sent_json = mock_request.call_args.kwargs["json"]
+    assert "address" not in sent_json
+    assert sent_json == {"name": "Ada"}
+
+    # (c) once the optional object is present (city provided), the required street is enforced
+    # by the payload builder, so omitting it raises. The closure wraps the error.
+    mock_request.reset_mock()
+    with pytest.raises(FunctionExecutionException, match="Error running OpenAPI operation: createUser"):
+        await create_user.invoke(kernel=kernel, arguments=KernelArguments(name="Ada", city="London"))
