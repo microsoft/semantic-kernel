@@ -538,7 +538,7 @@ async def test_scmc_prompt_execution_settings(
     [("a", "b"), ("service-model", "override-model")],
 )
 @patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
-async def test_scmc_usage_chunk_uses_service_model_id_when_settings_override(
+async def test_scmc_chunks_use_effective_settings_model_id_when_settings_override(
     mock_create,
     service_model_id,
     settings_model_id,
@@ -576,8 +576,8 @@ async def test_scmc_usage_chunk_uses_service_model_id_when_settings_override(
     ]
 
     assert len(chunks) == 2
-    assert all(chunk.ai_model_id == service_model_id for chunk in chunks)
-    assert reduce(operator.add, chunks).ai_model_id == service_model_id
+    assert all(chunk.ai_model_id == settings_model_id for chunk in chunks)
+    assert reduce(operator.add, chunks).ai_model_id == settings_model_id
 
 
 @patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock, side_effect=Exception)
@@ -1159,3 +1159,45 @@ async def test_scmc_terminate_through_filter(
     ]
     # call count should be 1 here because we terminate
     mock_create.call_count == 1
+
+
+@patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
+async def test_scmc_every_choice_and_usage_chunk_use_settings_model_id(
+    mock_create,
+    chat_history: ChatHistory,
+    openai_unit_test_env,
+):
+    content_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[
+            ChunkChoice(index=i, delta=ChunkChoiceDelta(content="test", role="assistant"), finish_reason="stop")
+            for i in range(2)
+        ],
+        created=0,
+        model="override-model",
+        object="chat.completion.chunk",
+    )
+    usage_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[],
+        created=0,
+        model="override-model",
+        object="chat.completion.chunk",
+        usage=CompletionUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+    )
+    stream = MagicMock(spec=AsyncStream)
+    stream.__aiter__.return_value = [content_chunk, usage_chunk]
+    mock_create.return_value = stream
+    chat_history.add_user_message("hello world")
+    settings = OpenAIChatPromptExecutionSettings(
+        service_id="test_service_id", ai_model_id="override-model", number_of_responses=2
+    )
+
+    openai_chat_completion = OpenAIChatCompletion(ai_model_id="service-model")
+    batches = [
+        batch
+        async for batch in openai_chat_completion._inner_get_streaming_chat_message_contents(chat_history, settings)
+    ]
+
+    assert [len(batch) for batch in batches] == [2, 2]
+    assert all(content.ai_model_id == "override-model" for batch in batches for content in batch)
