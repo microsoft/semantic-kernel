@@ -114,10 +114,9 @@ class OpenApiParser:
         for property_name, property_schema in schema.get("properties", {}).items():
             default_value = property_schema.get("default", None)
 
-            # A nested object's `required` list only applies when the object itself is
-            # present, so only propagate it when this property is required. Otherwise a
-            # required field inside an optional object would be marked globally required
-            # and reject valid requests that omit the whole object.
+            # Only apply the nested `required` when the object itself is required.
+            # Otherwise a required field in an optional object becomes required
+            # globally, and we'd reject requests that drop the whole object.
             nested_required = (
                 property_schema.get("required", set()) if property_name in required_properties else set()
             )
