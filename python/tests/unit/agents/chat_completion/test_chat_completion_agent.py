@@ -392,6 +392,55 @@ async def test_invoke_stream_emits_tool_call_then_result_then_text(kernel_with_a
     assert yielded_text[0].name == agent.name
 
 
+@pytest.mark.parametrize("yield_tool_results", [True, False])
+async def test_invoke_stream_does_not_repeat_tool_call_text_in_thread(kernel: Kernel, yield_tool_results: bool):
+    from typing import ClassVar
+
+    from semantic_kernel.functions.kernel_function_decorator import kernel_function
+
+    class WeatherPlugin:
+        @kernel_function
+        def get_weather(self, city: str) -> str:
+            return "sunny"
+
+    class FakeStreamingChat(ChatCompletionClientBase):
+        SUPPORTS_FUNCTION_CALLING: ClassVar[bool] = True
+        yield_tool_results: ClassVar[bool] = True
+
+        def _yield_function_result_messages(self, function_result_messages: list) -> bool:
+            return self.yield_tool_results and super()._yield_function_result_messages(function_result_messages)
+
+        async def _inner_get_streaming_chat_message_contents(self, chat_history, settings, function_invoke_attempt=0):
+            if chat_history.messages[-1].role != AuthorRole.TOOL:
+                yield [StreamingChatMessageContent(role=AuthorRole.ASSISTANT, choice_index=0, content="Let me check. ")]
+                yield [
+                    StreamingChatMessageContent(
+                        role=AuthorRole.ASSISTANT,
+                        choice_index=0,
+                        items=[
+                            FunctionCallContent(
+                                id="call_1", index=0, name="Weather-get_weather", arguments='{"city": "Paris"}'
+                            )
+                        ],
+                    )
+                ]
+            else:
+                yield [StreamingChatMessageContent(role=AuthorRole.ASSISTANT, choice_index=0, content="It is sunny.")]
+
+    FakeStreamingChat.yield_tool_results = yield_tool_results
+    kernel.add_service(FakeStreamingChat(ai_model_id="fake"))
+    agent = ChatCompletionAgent(kernel=kernel, name="TestAgent", plugins={"Weather": WeatherPlugin()})
+    thread = ChatHistoryAgentThread()
+
+    async for _ in agent.invoke_stream(messages="Weather in Paris?", thread=thread):
+        pass
+
+    messages = [m async for m in thread.get_messages()]
+    assert [m.role for m in messages] == [AuthorRole.USER, AuthorRole.ASSISTANT, AuthorRole.TOOL, AuthorRole.ASSISTANT]
+    assert messages[1].content == "Let me check. "
+    assert messages[-1].content == "It is sunny."
+
+
 async def test_invoke_stream_tool_call_added(
     kernel_with_ai_service: tuple[Kernel, ChatCompletionClientBase],
     mock_streaming_chat_completion_response,
@@ -469,3 +518,95 @@ async def test_prepare_agent_chat_history_without_formatted_instructions():
         mock_format_instructions.assert_awaited_once_with(dummy_kernel, dummy_args)
         assert len(result_history.messages) == 1
         assert result_history.messages[0] == user_message
+
+
+async def test_chat_completion_agent_with_chat_history_reducer():
+    mock_service = AsyncMock(spec=ChatCompletionClientBase)
+    mock_service.service_id = "test_service"
+    mock_service.get_prompt_execution_settings_class.return_value = PromptExecutionSettings
+    mock_service.get_chat_message_contents.return_value = [
+        ChatMessageContent(role=AuthorRole.ASSISTANT, content="Agent answer")
+    ]
+
+    reducer = ChatHistoryTruncationReducer(
+        target_count=2,
+        threshold_count=0,
+        auto_reduce=True,
+    )
+
+    thread = ChatHistoryAgentThread(chat_history=reducer)
+    for i in range(5):
+        await thread.on_new_message(ChatMessageContent(role=AuthorRole.USER, content=f"Message {i}"))
+
+    agent = ChatCompletionAgent(
+        name="ReducerAgent",
+        service=mock_service,
+    )
+
+    response = await agent.get_response(thread=thread)
+    assert response.message.content == "Agent answer"
+
+    # Verify that the chat_history passed to get_chat_message_contents was reduced
+    passed_history = mock_service.get_chat_message_contents.call_args.kwargs["chat_history"]
+    user_messages = [m.content for m in passed_history.messages if m.role == AuthorRole.USER]
+    assert user_messages == ["Message 3", "Message 4"]
+
+
+async def test_chat_completion_agent_auto_reduce_via_arguments():
+    mock_service = AsyncMock(spec=ChatCompletionClientBase)
+    mock_service.service_id = "test_service"
+    mock_service.get_prompt_execution_settings_class.return_value = PromptExecutionSettings
+    mock_service.get_chat_message_contents.return_value = [
+        ChatMessageContent(role=AuthorRole.ASSISTANT, content="Agent answer")
+    ]
+
+    reducer = ChatHistoryTruncationReducer(
+        target_count=2,
+        threshold_count=0,
+        auto_reduce=False,
+    )
+
+    for i in range(6):
+        reducer.add_message(ChatMessageContent(role=AuthorRole.USER, content=f"Msg {i}"))
+
+    agent = ChatCompletionAgent(
+        name="ReducerAgentArguments",
+        service=mock_service,
+    )
+
+    response = await agent.get_response(arguments=KernelArguments(chat_history=reducer))
+    assert response.message.content == "Agent answer"
+
+    passed_history = mock_service.get_chat_message_contents.call_args.kwargs["chat_history"]
+    user_messages = [m.content for m in passed_history.messages if m.role == AuthorRole.USER]
+    assert user_messages == ["Msg 4", "Msg 5"]
+
+
+async def test_chat_completion_agent_with_constructor_arguments_reducer():
+    mock_service = AsyncMock(spec=ChatCompletionClientBase)
+    mock_service.service_id = "test_service"
+    mock_service.get_prompt_execution_settings_class.return_value = PromptExecutionSettings
+    mock_service.get_chat_message_contents.return_value = [
+        ChatMessageContent(role=AuthorRole.ASSISTANT, content="Agent answer")
+    ]
+
+    reducer = ChatHistoryTruncationReducer(
+        target_count=2,
+        threshold_count=0,
+        auto_reduce=False,
+    )
+    for i in range(4):
+        reducer.add_message(ChatMessageContent(role=AuthorRole.USER, content=f"ConstMsg {i}"))
+
+    agent = ChatCompletionAgent(
+        name="ReducerAgentConstructorArgs",
+        service=mock_service,
+        arguments=KernelArguments(chat_history=reducer),
+    )
+
+    response = await agent.get_response()
+    assert response.message.content == "Agent answer"
+
+    passed_history = mock_service.get_chat_message_contents.call_args.kwargs["chat_history"]
+    user_messages = [m.content for m in passed_history.messages if m.role == AuthorRole.USER]
+    assert user_messages == ["ConstMsg 2", "ConstMsg 3"]
