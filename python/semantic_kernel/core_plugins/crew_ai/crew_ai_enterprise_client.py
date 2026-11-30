@@ -33,8 +33,10 @@ class CrewAIEnterpriseClient:
         self.auth_token = auth_token
         # Store a caller-supplied session as-is. A default ClientSession is created
         # on first use so this synchronous constructor does not require a running
-        # event loop (aiohttp 3.x raises RuntimeError otherwise).
+        # event loop (aiohttp 3.x raises RuntimeError otherwise). Close only sessions
+        # this client created; a shared session passed in or assigned later is left open.
         self._session = session
+        self._owns_session = False
         self.request_header = {
             "Authorization": f"Bearer {auth_token}",
             "Content-Type": "application/json",
@@ -46,12 +48,14 @@ class CrewAIEnterpriseClient:
         """The HTTP client session, created on first use when none was supplied."""
         if self._session is None:
             self._session = aiohttp.ClientSession()
+            self._owns_session = True
         return self._session
 
     @session.setter
     def session(self, value: aiohttp.ClientSession | None) -> None:
         """Replace the HTTP client session (used by tests and by callers)."""
         self._session = value
+        self._owns_session = False
 
     async def get_inputs(self) -> CrewAIRequiredInputs:
         """Get the required inputs for Crew AI.
@@ -121,5 +125,6 @@ class CrewAIEnterpriseClient:
         return self
 
     async def __aexit__(self, *args, **kwargs):
-        """Close the session."""
-        await self.session.close()  # type: ignore
+        """Close the session if this client created it."""
+        if self._owns_session and self._session is not None:
+            await self._session.close()

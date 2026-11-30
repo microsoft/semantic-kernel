@@ -91,3 +91,48 @@ async def test_constructor_creates_default_session_when_omitted():
         assert isinstance(client.session, aiohttp.ClientSession)
     finally:
         await client.session.close()
+
+
+async def test_aexit_does_not_close_caller_supplied_session():
+    session = aiohttp.ClientSession()
+    try:
+        async with CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        ):
+            pass
+        assert not session.closed
+        # The shared session must remain usable by other callers.
+        async with CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        ) as client:
+            assert client.session is session
+            assert not session.closed
+    finally:
+        if not session.closed:
+            await session.close()
+
+
+async def test_aexit_does_not_close_session_assigned_via_setter():
+    session = aiohttp.ClientSession()
+    try:
+        client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+        client.session = session
+        async with client:
+            pass
+        assert not session.closed
+    finally:
+        if not session.closed:
+            await session.close()
+
+
+async def test_aexit_closes_client_created_session():
+    async with CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken") as client:
+        session = client.session
+        assert isinstance(session, aiohttp.ClientSession)
+        assert not session.closed
+    assert session.closed
+
