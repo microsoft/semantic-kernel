@@ -1,11 +1,14 @@
+# devflow-pr-review-trigger.yml runs on pull_request with a read-only token. When it completes,
+# workflow_run starts this workflow from the default branch, so a pull request cannot change the
+# code that runs with secrets. The PR is resolved through the GitHub API, and only the default
+# branch of this repository is checked out.
+
 name: DevFlow PR Review
 
 on:
-  pull_request_target:
-    types:
-      - opened
-      - reopened
-      - ready_for_review
+  workflow_run:
+    workflows: ["DevFlow PR Review trigger"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -19,7 +22,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: devflow-pr-review-${{ github.repository }}-${{ github.event.pull_request.number || github.run_id }}
+  group: devflow-pr-review-${{ github.repository }}-${{ github.event.workflow_run.head_repository.full_name || github.run_id }}-${{ github.event.workflow_run.head_branch || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -30,17 +33,127 @@ env:
   MODEL_CONFIG_PATH: ${{ github.workspace }}/devflow/config.ci.yaml
 
 jobs:
+  prepare_pr:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.pr.outputs.pr_number }}
+      pr_url: ${{ steps.pr.outputs.pr_url }}
+      repo: ${{ steps.pr.outputs.repo }}
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve PR metadata
+        id: pr
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER_INPUT: ${{ inputs.pr_number }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            let prNumber;
+            if (context.eventName === 'workflow_dispatch') {
+              prNumber = process.env.PR_NUMBER_INPUT;
+              if (!/^[1-9][0-9]*$/.test(prNumber)) {
+                core.setFailed("The 'pr_number' input must be a valid PR number.");
+                return;
+              }
+            } else {
+              const { resolveWorkflowRunPullRequests } = require('./.github/scripts/workflow_run_pull_requests.js');
+              const pullRequests = await resolveWorkflowRunPullRequests({ github, context, core });
+              if (pullRequests.length !== 1) {
+                core.notice(`Expected exactly one matching open PR, found ${pullRequests.length}; skipping review.`);
+                return;
+              }
+              prNumber = String(pullRequests[0].number);
+            }
+            const repo = `${context.repo.owner}/${context.repo.repo}`;
+            core.setOutput('pr_number', prNumber);
+            core.setOutput('pr_url', `https://github.com/${repo}/pull/${prNumber}`);
+            core.setOutput('repo', repo);
+
+  team_check:
+    needs: prepare_pr
+    if: needs.prepare_pr.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment: github-app-auth
+    outputs:
+      is_team_member: ${{ steps.check.outputs.is_team_member }}
+    steps:
+      - name: Checkout GitHub automation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/actions/github-app-token
+            .github/scripts/check_team_membership.js
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Get GitHub automation token
+        id: github-auth
+        uses: ./.github/actions/github-app-token
+        with:
+          mode: ${{ vars.GH_APP_AUTH_MODE }}
+          azure-client-id: ${{ secrets.GH_APP_AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.GH_APP_AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.GH_APP_AZURE_SUBSCRIPTION_ID }}
+          key-vault-name: ${{ secrets.GH_APP_KEY_VAULT_NAME }}
+          key-name: ${{ secrets.GH_APP_KEY_NAME }}
+          github-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
+          github-app-installation-id: ${{ secrets.GH_APP_INSTALLATION_ID }}
+          repository: ${{ github.repository }}
+          permission-profile: team-check
+          fallback-token: ${{ secrets.GH_ACTIONS_PR_WRITE }}
+
+      - name: Check review requester team membership
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          MEMBERSHIP_USER: ${{ github.event_name == 'workflow_dispatch' && github.actor || '' }}
+          TEAM_NAME: ${{ secrets.DEVELOPER_TEAM }}
+          PR_NUMBER: ${{ needs.prepare_pr.outputs.pr_number }}
+        with:
+          github-token: ${{ steps.github-auth.outputs.token }}
+          script: |
+            const checkTeamMembership = require('./.github/scripts/check_team_membership.js');
+            const { author, isTeamMember } = await checkTeamMembership({
+              github,
+              context,
+              teamSlug: process.env.TEAM_NAME,
+              prNumber: process.env.PR_NUMBER,
+              username: process.env.MEMBERSHIP_USER,
+            });
+            core.setOutput('is_team_member', isTeamMember ? 'true' : 'false');
+            if (isTeamMember) {
+              core.info(`User ${author} is a team member; proceeding with review.`);
+            } else {
+              core.info(`User ${author} is not a member of ${process.env.TEAM_NAME}; skipping review.`);
+            }
+
   review:
     runs-on: ubuntu-latest
+    needs: [prepare_pr, team_check]
+    if: ${{ needs.team_check.outputs.is_team_member == 'true' }}
     environment: github-app-auth
     timeout-minutes: 60
-    if: ${{ github.event_name != 'pull_request_target' || !github.event.pull_request.draft }}
 
     steps:
       - name: Checkout GitHub automation
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           sparse-checkout: .github/actions/github-app-token
           fetch-depth: 1
           persist-credentials: false
@@ -61,38 +174,11 @@ jobs:
           permission-profile: devflow
           fallback-token: ${{ secrets.GH_ACTIONS_PR_WRITE }}
 
-      - name: Resolve PR metadata
-        id: pr
-        shell: bash
-        env:
-          PR_HTML_URL: ${{ github.event.pull_request.html_url }}
-          PR_NUMBER_EVENT: ${{ github.event.pull_request.number }}
-          PR_NUMBER_INPUT: ${{ inputs.pr_number }}
-        run: |
-          set -euo pipefail
-
-          if [[ "${GITHUB_EVENT_NAME}" == "pull_request_target" ]]; then
-            pr_number="${PR_NUMBER_EVENT}"
-            pr_url="${PR_HTML_URL}"
-          else
-            pr_number="${PR_NUMBER_INPUT}"
-            pr_url="https://github.com/${GITHUB_REPOSITORY}/pull/${pr_number}"
-          fi
-
-          if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Could not determine PR number; for workflow_dispatch runs, the 'pr_number' input is required when not running on pull_request_target." >&2
-            exit 1
-          fi
-
-          echo "pr_url=${pr_url}" >> "$GITHUB_OUTPUT"
-          echo "pr_number=${pr_number}" >> "$GITHUB_OUTPUT"
-          echo "repo=${GITHUB_REPOSITORY}" >> "$GITHUB_OUTPUT"
-
       # Safe checkout: base repo only, not the untrusted PR head.
       - name: Checkout target repo base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
           path: target-repo
@@ -131,8 +217,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SK_REPO_PATH: ${{ env.TARGET_REPO_PATH }}
           AGENT_REPO_PATH: ${{ env.TARGET_REPO_PATH }}
-          PR_REPO: ${{ steps.pr.outputs.repo }}
-          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+          PR_REPO: ${{ needs.prepare_pr.outputs.repo }}
+          PR_NUMBER: ${{ needs.prepare_pr.outputs.pr_number }}
         run: |
           uv run python scripts/classify_pr_spam.py \
             --repo "$PR_REPO" \
@@ -158,7 +244,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SK_REPO_PATH: ${{ env.TARGET_REPO_PATH }}
           AGENT_REPO_PATH: ${{ env.TARGET_REPO_PATH }}
-          PR_URL: ${{ steps.pr.outputs.pr_url }}
+          PR_URL: ${{ needs.prepare_pr.outputs.pr_url }}
         run: |
           uv run python scripts/trigger_pr_review.py \
             --pr-url "$PR_URL" \
