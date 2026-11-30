@@ -566,3 +566,28 @@ def test_extract_range_all_results_outside_slice_or_filtered_keeps_non_call_text
     assert isinstance(extracted_filtered[1].items[0], TextContent)
     assert extracted_filtered[1].items[0].text == "Checking the weather"
     _assert_every_call_has_later_result(extracted_filtered)
+
+
+def test_extract_range_preserves_interleaved_message_order():
+    """Results must stay at their original positions relative to unrelated messages."""
+    msg_assistant = ChatMessageContent(
+        role=AuthorRole.ASSISTANT,
+        items=[
+            FunctionCallContent(id="call_a", name="get_weather", arguments='{"city":"Paris"}'),
+            FunctionCallContent(id="call_b", name="get_weather", arguments='{"city":"Tokyo"}'),
+        ],
+    )
+    msg_result_a = ChatMessageContent(
+        role=AuthorRole.TOOL,
+        items=[FunctionResultContent(id="call_a", name="get_weather", result="15C")],
+    )
+    msg_user = ChatMessageContent(role=AuthorRole.USER, content="also check London")
+    msg_result_b = ChatMessageContent(
+        role=AuthorRole.TOOL,
+        items=[FunctionResultContent(id="call_b", name="get_weather", result="22C")],
+    )
+    history = [msg_assistant, msg_result_a, msg_user, msg_result_b]
+
+    extracted = extract_range(history, start=0, end=len(history), preserve_pairs=True)
+    assert extracted == [msg_assistant, msg_result_a, msg_user, msg_result_b]
+    _assert_every_call_has_later_result(extracted)

@@ -247,10 +247,6 @@ def extract_range(
             filtered_msg = _filter_call_message_items(msg, [history[r] for r in unique_kept])
             if filtered_msg.items:
                 extracted.append(filtered_msg)
-            for r in unique_kept:
-                extracted.append(history[r])
-                if r in sliced:
-                    sliced.remove(r)
             i += 1
             continue
 
