@@ -114,12 +114,20 @@ class OpenApiParser:
         for property_name, property_schema in schema.get("properties", {}).items():
             default_value = property_schema.get("default", None)
 
+            # A nested object's `required` list only applies when the object itself is
+            # present, so only propagate it when this property is required. Otherwise a
+            # required field inside an optional object would be marked globally required
+            # and reject valid requests that omit the whole object.
+            nested_required = (
+                property_schema.get("required", set()) if property_name in required_properties else set()
+            )
+
             property = RestApiPayloadProperty(
                 name=property_name,
                 type=property_schema.get("type", None),
                 is_required=property_name in required_properties,
                 properties=self._get_payload_properties(
-                    operation_id, property_schema, property_schema.get("required", set()), level + 1
+                    operation_id, property_schema, nested_required, level + 1
                 ),
                 description=property_schema.get("description", None),
                 schema=property_schema,

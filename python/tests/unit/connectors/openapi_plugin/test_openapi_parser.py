@@ -408,3 +408,31 @@ def test_get_payload_properties_nested_required():
     # street is in the address object's own required list, not the root one
     assert nested["street"]
     assert not nested["city"]
+
+
+def test_get_payload_properties_nested_required_optional_parent():
+    # A required field inside an OPTIONAL object must not be marked globally required:
+    # omitting the whole object has to stay a valid request (regression for the
+    # flattened payload rejecting an omitted optional parent).
+    parser = OpenApiParser()
+    schema = {
+        "type": "object",
+        "required": [],  # `address` is optional
+        "properties": {
+            "address": {
+                "type": "object",
+                "required": ["street"],  # `street` is required only when `address` is present
+                "properties": {
+                    "street": {"type": "string"},
+                    "city": {"type": "string"},
+                },
+            },
+        },
+    }
+    properties = parser._get_payload_properties("operation_id", schema, schema.get("required", []))
+    address = properties[0]
+    assert not address.is_required
+    nested = {prop.name: prop.is_required for prop in address.properties}
+    # `street` is NOT globally required, because its parent object is optional
+    assert not nested["street"]
+    assert not nested["city"]
