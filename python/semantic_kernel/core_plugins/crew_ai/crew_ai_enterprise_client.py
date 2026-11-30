@@ -31,12 +31,27 @@ class CrewAIEnterpriseClient:
         """
         self.endpoint = endpoint
         self.auth_token = auth_token
-        self.session = session if session is None else aiohttp.ClientSession()
+        # Store a caller-supplied session as-is. A default ClientSession is created
+        # on first use so this synchronous constructor does not require a running
+        # event loop (aiohttp 3.x raises RuntimeError otherwise).
+        self._session = session
         self.request_header = {
             "Authorization": f"Bearer {auth_token}",
             "Content-Type": "application/json",
             "user_agent": SEMANTIC_KERNEL_USER_AGENT,
         }
+
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        """The HTTP client session, created on first use when none was supplied."""
+        if self._session is None:
+            self._session = aiohttp.ClientSession()
+        return self._session
+
+    @session.setter
+    def session(self, value: aiohttp.ClientSession | None) -> None:
+        """Replace the HTTP client session (used by tests and by callers)."""
+        self._session = value
 
     async def get_inputs(self) -> CrewAIRequiredInputs:
         """Get the required inputs for Crew AI.

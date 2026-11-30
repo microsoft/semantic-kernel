@@ -70,3 +70,24 @@ async def test_get_status_rejects_invalid_task_id_without_request(crew_ai_client
         await crew_ai_client.get_status(task_id)
 
     crew_ai_client.session.get.assert_not_called()
+
+
+async def test_constructor_uses_supplied_session():
+    session = aiohttp.ClientSession()
+    try:
+        client = CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        )
+        assert client.session is session
+    finally:
+        await session.close()
+
+
+async def test_constructor_creates_default_session_when_omitted():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    try:
+        assert isinstance(client.session, aiohttp.ClientSession)
+    finally:
+        await client.session.close()
