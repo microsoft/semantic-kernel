@@ -184,3 +184,35 @@ async def test_input_variable_default_does_not_override_argument(kernel: Kernel)
     template = KernelPromptTemplate(prompt_template_config=config)
     rendered = await template.render(kernel, KernelArguments(name="World"))
     assert rendered == "Hello World!"
+
+
+async def test_input_variable_default_follows_exact_name_lookup(kernel: Kernel):
+    # VarBlock.render looks a variable up by its exact key, so a differently cased
+    # argument does not count as supplying it and the default still applies.
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="Hello {{$name}}!",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="name", description="who", default="STRANGER")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    rendered = await template.render(kernel, KernelArguments(NAME="Ada"))
+    assert rendered == "Hello STRANGER!"
+
+
+async def test_input_variable_defaults_do_not_leak_into_reused_arguments(kernel: Kernel):
+    def template_with_default(default: str) -> KernelPromptTemplate:
+        config = PromptTemplateConfig(
+            name="test",
+            description="test",
+            template="Hello {{$name}}!",
+            template_format="semantic-kernel",
+            input_variables=[InputVariable(name="name", description="who", default=default)],
+        )
+        return KernelPromptTemplate(prompt_template_config=config)
+
+    arguments = KernelArguments()
+    assert await template_with_default("STRANGER").render(kernel, arguments) == "Hello STRANGER!"
+    assert await template_with_default("FRIEND").render(kernel, arguments) == "Hello FRIEND!"
+    assert "name" not in arguments

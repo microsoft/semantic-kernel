@@ -95,19 +95,17 @@ class KernelPromptTemplate(PromptTemplateBase):
             str: The prompt template ready to be used for an AI request
 
         """
-        # Apply documented input-variable defaults for any variable that the
-        # caller did not supply. Without this, a declared default is validated
-        # (string-only) and exposed as metadata, but never actually used.
-        if self.prompt_template_config.input_variables:
-            if arguments is None:
-                arguments = KernelArguments()
-            for variable in self.prompt_template_config.input_variables:
-                if (
-                    variable.name not in arguments
-                    and variable.name.lower() not in {k.lower() for k in arguments}
-                    and variable.default
-                ):
-                    arguments[variable.name] = variable.default
+        # Apply the default of every input variable the caller did not supply. The check
+        # mirrors VarBlock.render, which looks a variable up by its exact key. Defaults go
+        # into a copy, so the caller's KernelArguments are left untouched and can be
+        # reused with a template that has different defaults.
+        defaults = {
+            variable.name: variable.default
+            for variable in self.prompt_template_config.input_variables
+            if variable.default and (arguments is None or variable.name not in arguments)
+        }
+        if defaults:
+            arguments = (arguments or KernelArguments()) | defaults
         return await self.render_blocks(self._blocks, kernel, arguments)
 
     async def render_blocks(
