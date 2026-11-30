@@ -456,15 +456,22 @@ class KernelFunction(KernelBaseModel):
         # annotations (str | None) stay distinct from optional defaults (= None),
         # and so Field annotations remain nullable when None is allowed.
         method = getattr(self, "method", None)
-        sig_params = signature(method).parameters if callable(method) else {}
+        sig_params: Mapping[str, Parameter] = {}
+        if callable(method):
+            try:
+                # Resolve postponed annotations ("from __future__ import annotations")
+                # and module-level aliases before they reach the input model, the same
+                # way the kernel_function decorator does.
+                sig_params = signature(method, eval_str=True).parameters
+            except (NameError, TypeError):
+                # An annotation only visible under TYPE_CHECKING cannot be resolved here.
+                sig_params = signature(method).parameters
         for param in self.parameters:
             if not param.include_in_function_choices:
                 continue
             sp = sig_params.get(param.name) if param.name else None
             if sp is not None:
-                annotation: Any = (
-                    sp.annotation if sp.annotation is not Parameter.empty else (param.type_object or Any)
-                )
+                annotation: Any = sp.annotation if sp.annotation is not Parameter.empty else (param.type_object or Any)
                 origin = getattr(annotation, "__origin__", None)
                 if origin is Annotated:
                     annotation = annotation.__args__[0]
