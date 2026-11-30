@@ -791,6 +791,11 @@ class InMemoryCollection(
         except SyntaxError as e:
             raise VectorStoreOperationException(f"Filter string is not valid Python: {e}") from e
 
+        # Count the nodes as written, before folding: the folder recurses, so a long chain of unary
+        # minus signs would raise RecursionError, and folding must not bring a tree under the limit.
+        if sum(1 for _ in ast.walk(tree)) > self.max_filter_ast_node_count:
+            raise VectorStoreOperationException("Filter expression exceeds the maximum allowed complexity.")
+
         # Fold negative literals such as `-5` into constants, as other connectors do (#14571),
         # so they pass the allowlist without allowing unary minus in general.
         tree = _FoldUnaryNumericConstants().visit(tree)

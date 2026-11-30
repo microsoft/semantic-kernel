@@ -372,6 +372,20 @@ async def test_string_filter_still_rejects_unary_minus_on_a_field(collection):
         collection._get_filtered_records(type("opt", (), {"filter": "lambda x: -x.vector[0] > 1"})())
 
 
+@mark.parametrize(
+    "filter_str",
+    [
+        # Deep enough that folding it recursively would raise RecursionError
+        "lambda x: x.vector[0] > " + "-" * 350 + "1",
+        # Folds into a single constant, but is over the node limit as written
+        "lambda x: x.vector[0] > " + "-" * 64 + "1",
+    ],
+)
+async def test_string_filter_complexity_counts_the_expression_as_written(collection, filter_str):
+    with raises(VectorStoreOperationException, match="maximum allowed complexity"):
+        collection._get_filtered_records(type("opt", (), {"filter": filter_str})())
+
+
 async def test_invalid_filter_not_lambda(collection):
     with raises(VectorStoreOperationException, match="must be a lambda expression"):
         collection._get_filtered_records(type("opt", (), {"filter": "x.id == '1'"})())
