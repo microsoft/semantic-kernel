@@ -304,3 +304,29 @@ async def test_truncation_target_1_logs_warning(caplog):
         result = await reducer.reduce()
     assert result is not None
     assert "target_count after accounting for system message is 0" in caplog.text
+
+
+async def test_truncation_matches_reused_tool_call_id_in_the_current_turn():
+    # Google connectors derive call IDs from the function name and its index within a response.
+    messages = []
+    for turn in ("first", "second"):
+        messages.append(ChatMessageContent(role=AuthorRole.USER, content=turn))
+        messages.append(
+            ChatMessageContent(
+                role=AuthorRole.ASSISTANT,
+                items=[FunctionCallContent(id="search_0", name="search", arguments={"q": turn})],
+            )
+        )
+        messages.append(ChatMessageContent(role=AuthorRole.ASSISTANT, content=f"Searching for {turn}"))
+        messages.append(
+            ChatMessageContent(
+                role=AuthorRole.TOOL,
+                items=[FunctionResultContent(id="search_0", name="search", result=turn)],
+            )
+        )
+
+    reducer = ChatHistoryTruncationReducer(target_count=2, messages=messages)
+    await reducer.reduce()
+
+    # The nominal two-message tail starts after the second call. Keep its call, too.
+    assert reducer.messages == messages[5:]
