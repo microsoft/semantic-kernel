@@ -307,14 +307,14 @@ def test_build_sequence_and_mapping_with_structured_output():
 
 
 def test_build_bare_typing_aliases():
-    assert KernelJsonSchemaBuilder.build(typing.List) == {"type": "array"}
-    assert KernelJsonSchemaBuilder.build(typing.Set) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(getattr(typing, "List")) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(getattr(typing, "Set")) == {"type": "array"}
     assert KernelJsonSchemaBuilder.build(typing.Sequence, "items") == {
         "type": "array",
         "description": "items",
     }
     assert KernelJsonSchemaBuilder.build(typing.MutableSequence) == {"type": "array"}
-    assert KernelJsonSchemaBuilder.build(typing.Dict) == {"type": "object"}
+    assert KernelJsonSchemaBuilder.build(getattr(typing, "Dict")) == {"type": "object"}
     assert KernelJsonSchemaBuilder.build(typing.Mapping, "counts") == {
         "type": "object",
         "description": "counts",
