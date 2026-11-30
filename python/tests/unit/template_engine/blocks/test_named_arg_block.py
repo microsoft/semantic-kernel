@@ -2,6 +2,7 @@
 
 import logging
 
+import pytest
 from pytest import mark, raises
 
 from semantic_kernel.exceptions import NamedArgBlockSyntaxError
@@ -129,3 +130,13 @@ def test_it_renders_to_value():
     target = NamedArgBlock(content="  a='var' \n ")
     result = target.render(Kernel(), None)
     assert result == "var"
+
+
+def test_named_arg_block_rejects_unescaped_matching_quote():
+    # A stray matching quote must not be swallowed: arg='first'junk' is malformed and must
+    # raise rather than pass first'junk through as the value. CodeTokenizer does not
+    # quote-track named args, so the block regex has to catch it.
+    with pytest.raises(NamedArgBlockSyntaxError):
+        NamedArgBlock(content="arg='first'junk'")
+    with pytest.raises(NamedArgBlockSyntaxError):
+        NamedArgBlock(content='arg="first"junk"')
