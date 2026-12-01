@@ -134,6 +134,42 @@ async def test_invoke_twice_with_the_same_orchestration():
     assert second_result.content == "mock_response"
 
 
+async def test_overlapping_invocations_with_the_same_orchestration():
+    """Test that two runs of the same orchestration in flight at once do not share or reset manager state."""
+    speakers: list[str] = []
+
+    class RecordingMockAgent(MockAgent):
+        async def invoke_stream(self, *args, **kwargs):
+            speakers.append(self.name)
+            async for item in super().invoke_stream(*args, **kwargs):
+                yield item
+
+    agent_a = RecordingMockAgent(name="agent_a", description="test agent")
+    agent_b = RecordingMockAgent(name="agent_b", description="test agent")
+    manager = RoundRobinGroupChatManager(max_rounds=3)
+    orchestration = GroupChatOrchestration(members=[agent_a, agent_b], manager=manager)
+
+    runtime = InProcessRuntime()
+    runtime.start()
+
+    try:
+        # Start the second run while the first one is still in progress.
+        first = await orchestration.invoke(task="first task", runtime=runtime)
+        second = await orchestration.invoke(task="second task", runtime=runtime)
+        first_result = await first.get(2.0)
+        second_result = await second.get(2.0)
+    finally:
+        await runtime.stop_when_idle()
+
+    # Each run does its own three rounds (agent_a > agent_b > agent_a), no more and no less.
+    assert sorted(speakers) == ["agent_a", "agent_a", "agent_a", "agent_a", "agent_b", "agent_b"]
+    assert first_result.content == "mock_response"
+    assert second_result.content == "mock_response"
+    # The runs use their own copies, so the manager given to the orchestration is never changed.
+    assert manager.current_round == 0
+    assert manager.current_index == 0
+
+
 async def test_invoke_with_list():
     """Test the invoke method of the GroupChatOrchestration with a list of messages."""
     with (

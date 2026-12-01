@@ -153,7 +153,11 @@ class GroupChatManager(KernelBaseModel, ABC):
     human_response_function: Callable[[ChatHistory], Awaitable[ChatMessageContent] | ChatMessageContent] | None = None
 
     def _reset(self) -> None:
-        """Reset the per-run state so that every invocation of the orchestration starts fresh."""
+        """Reset the per-run state.
+
+        The orchestration calls this on its own copy of the manager at the start of every invocation.
+        A custom manager that keeps more per-run state can override it and call `super()._reset()`.
+        """
         self.current_round = 0
 
     @abstractmethod
@@ -434,9 +438,6 @@ class GroupChatOrchestration(OrchestrationBase[TIn, TOut]):
         too slow), it might send a request to the next agent before the other actors
         have the necessary context.
         """
-        # The manager is shared by every invocation of this orchestration, so clear the
-        # state left by a previous run (round count, round-robin position) before starting.
-        self._manager._reset()
 
         async def send_start_message(agent: Agent) -> None:
             target_actor_id = await runtime.get(self._get_agent_actor_type(agent, internal_topic_type))
@@ -499,11 +500,17 @@ class GroupChatOrchestration(OrchestrationBase[TIn, TOut]):
         result_callback: Callable[[DefaultTypeAlias], Awaitable[None]] | None = None,
     ) -> None:
         """Register the group chat manager."""
+        # Every invocation gets its own copy of the manager with fresh per-run state (round count,
+        # round-robin position). Runs of the same orchestration, including runs that overlap,
+        # then never share or reset each other's state.
+        manager = self._manager.model_copy()
+        manager._reset()
+
         await GroupChatManagerActor.register(
             runtime,
             self._get_manager_actor_type(internal_topic_type),
             lambda: GroupChatManagerActor(
-                self._manager,
+                manager,
                 internal_topic_type=internal_topic_type,
                 participant_descriptions={agent.name: agent.description for agent in self._members},  # type: ignore[misc]
                 exception_callback=exception_callback,
