@@ -14,6 +14,8 @@ from semantic_kernel.contents.audio_content import AudioContent
 from semantic_kernel.contents.binary_content import BinaryContent
 from semantic_kernel.contents.const import (
     ANNOTATION_CONTENT_TAG,
+    AUDIO_CONTENT_TAG,
+    BINARY_CONTENT_TAG,
     CHAT_MESSAGE_CONTENT_TAG,
     DISCRIMINATOR_FIELD,
     FILE_REFERENCE_CONTENT_TAG,
@@ -43,6 +45,8 @@ from semantic_kernel.exceptions.content_exceptions import ContentInitializationE
 
 TAG_CONTENT_MAP = {
     ANNOTATION_CONTENT_TAG: AnnotationContent,
+    AUDIO_CONTENT_TAG: AudioContent,
+    BINARY_CONTENT_TAG: BinaryContent,
     TEXT_CONTENT_TAG: TextContent,
     FILE_REFERENCE_CONTENT_TAG: FileReferenceContent,
     FUNCTION_CALL_CONTENT_TAG: FunctionCallContent,
@@ -270,7 +274,7 @@ class ChatMessageContent(KernelContent):
         kwargs: dict[str, Any] = {key: value for key, value in element.items()}
         items: list[KernelContent] = []
         if element.text:
-            items.append(TextContent(text=unescape(element.text)))
+            items.append(TextContent(text=element.text))
         for child in element:
             if child.tag not in TAG_CONTENT_MAP:
                 logger.warning('Unknown tag "%s" in ChatMessageContent, treating as text', child.tag)
@@ -296,11 +300,15 @@ class ChatMessageContent(KernelContent):
     def to_prompt(self) -> str:
         """Convert the ChatMessageContent to a prompt.
 
+        The encoding attribute of the content is not used here,
+        this always returns a string, the encoding is only relevant
+        for the actual text content, not for the prompt representation.
+
         Returns:
             str - The prompt from the ChatMessageContent.
         """
         root = self.to_element()
-        return ElementTree.tostring(root, encoding=self.encoding or "unicode", short_empty_elements=False)
+        return ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
 
     def to_dict(self, role_key: str = "role", content_key: str = "content") -> dict[str, Any]:
         """Serialize the ChatMessageContent to a dictionary.
