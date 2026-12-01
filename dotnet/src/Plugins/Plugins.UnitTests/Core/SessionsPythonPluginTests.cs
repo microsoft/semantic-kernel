@@ -278,6 +278,61 @@ public sealed class SessionsPythonPluginTests : IDisposable
         Assert.Equal(this._messageHandlerStub.FirstMultipartContent, requestPayload);
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("../test-file.txt")]
+    [InlineData("../../test-file.txt")]
+    [InlineData("./test-file.txt")]
+    [InlineData("nested/./test-file.txt")]
+    [InlineData("nested/../test-file.txt")]
+    [InlineData("nested/..")]
+    [InlineData("/mnt/data/../../test-file.txt")]
+    [InlineData(@"nested\.\test-file.txt")]
+    [InlineData(@"nested\..\test-file.txt")]
+    [InlineData(@"\test-file.txt")]
+    [InlineData(@"\\server\share\test-file.txt")]
+    [InlineData(@"C:\test-file.txt")]
+    [InlineData("C:test-file.txt")]
+    [InlineData("C:/test-file.txt")]
+    [InlineData("/test-file.txt")]
+    public async Task ItShouldRejectUnsafeUploadRemoteFileNamesAsync(string remoteFileName)
+    {
+        // Arrange
+        var plugin = new SessionsPythonPlugin(this._settingsWithFileOperationsEnabled, this._httpClientFactory);
+
+        // Act
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => plugin.UploadFileAsync(remoteFileName, FileTestDataFilePath));
+
+        // Assert
+        Assert.Contains("must not contain '.' or '..' path segments", exception.Message);
+        Assert.Null(this._messageHandlerStub.RequestUri);
+    }
+
+    [Theory]
+    [InlineData("nested/dir/test-file.txt")]
+    [InlineData(@"nested\dir\test-file.txt")]
+    [InlineData(".hidden/test-file.txt")]
+    [InlineData("nested/a..b/test-file.txt")]
+    public async Task ItShouldAllowSafeUploadRemoteFileNamesAsync(string remoteFileName)
+    {
+        // Arrange
+        var responseContent = await File.ReadAllTextAsync(UpdaloadFileTestDataFilePath);
+        this._messageHandlerStub.ResponseToReturn = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(responseContent),
+        };
+
+        var plugin = new SessionsPythonPlugin(this._settingsWithFileOperationsEnabled, this._httpClientFactory);
+
+        // Act
+        await plugin.UploadFileAsync(remoteFileName, FileTestDataFilePath);
+
+        // Assert
+        Assert.NotNull(this._messageHandlerStub.RequestUri);
+    }
+
     [Fact]
     public async Task ItShouldDownloadFileWithoutSavingInDiskAsync()
     {
@@ -313,8 +368,7 @@ public sealed class SessionsPythonPluginTests : IDisposable
             Content = new ByteArrayContent(responseContent),
         };
 
-        // Downloads are permissive by default - no need for special settings
-        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+        var plugin = new SessionsPythonPlugin(this._settingsWithFileOperationsEnabled, this._httpClientFactory);
 
         // Act
         var result = await plugin.DownloadFileAsync("test.txt", downloadDiskPath);
@@ -323,6 +377,78 @@ public sealed class SessionsPythonPluginTests : IDisposable
         Assert.Equal(responseContent, result);
         Assert.True(File.Exists(downloadDiskPath));
         Assert.Equal(responseContent, await File.ReadAllBytesAsync(downloadDiskPath));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ItShouldDenyLocalDownloadsWithoutAllowedDirectoriesAsync(bool useNull)
+    {
+        this._defaultSettings.AllowedDownloadDirectories = useNull ? null : [];
+        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => plugin.DownloadFileAsync("test.txt", Path.Combine(Path.GetTempPath(), "denied.txt")));
+
+        Assert.Contains("AllowedDownloadDirectories", exception.Message);
+        Assert.Null(this._messageHandlerStub.RequestUri);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("a/../b.txt")]
+    [InlineData("/etc/passwd")]
+    public async Task ItShouldRejectInvalidRemoteFileNamesOnDownloadAsync(string remoteFileName)
+    {
+        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plugin.DownloadFileAsync(remoteFileName));
+
+        Assert.Null(this._messageHandlerStub.RequestUri);
+    }
+
+    [Theory]
+    [InlineData("abc&api-version=1999-01-01")]
+    [InlineData("abc#fragment")]
+    public async Task ItShouldEscapeSessionIdInQueryStringAsync(string sessionId)
+    {
+        this._defaultSettings.SessionId = sessionId;
+        this._messageHandlerStub.ResponseToReturn = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([1]),
+        };
+        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+
+        await plugin.DownloadFileAsync("test.txt");
+
+        var requestUri = this._messageHandlerStub.RequestUri!;
+        Assert.Equal($"?identifier={Uri.EscapeDataString(sessionId)}&api-version=2024-10-02-preview", requestUri.Query);
+        Assert.Empty(requestUri.Fragment);
+    }
+
+    [SymbolicLinkFact]
+    public async Task ItShouldNotDiscloseLocalPathResolutionErrorsOnDownloadAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"SessionsPythonPluginTests_{Guid.NewGuid():N}");
+        var allowed = Directory.CreateDirectory(Path.Combine(directory, "allowed")).FullName;
+        var loop = Path.Combine(directory, "loop");
+        File.CreateSymbolicLink(loop, loop);
+        try
+        {
+            this._defaultSettings.AllowedDownloadDirectories = [allowed];
+            var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+            var loopPath = Path.Combine(loop, "file.txt");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => plugin.DownloadFileAsync("test.txt", loopPath));
+
+            Assert.Equal($"Access denied: '{loopPath}' is not within allowed download directories.", error.Message);
+            Assert.Null(this._messageHandlerStub.RequestUri);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     /// <summary>
@@ -493,7 +619,8 @@ public sealed class SessionsPythonPluginTests : IDisposable
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => plugin.UploadFileAsync("test.txt", FileTestDataFilePath));
 
-        Assert.Contains("not within allowed upload directories", exception.Message);
+        Assert.Contains("not within allowed directories", exception.Message);
+        Assert.Null(this._messageHandlerStub.RequestUri);
     }
 
     [Fact]
@@ -562,6 +689,66 @@ public sealed class SessionsPythonPluginTests : IDisposable
                 () => plugin.DownloadFileAsync("test.txt", symlinkPath));
 
             Assert.Contains("not within allowed download directories", exception.Message);
+        }
+        finally
+        {
+            TryDeleteDirectory(tempDir);
+        }
+    }
+
+    [Fact]
+    public async Task ItShouldDenyDownloadWhenFileIsReplacedBySymlinkAfterValidationAsync()
+    {
+        // Arrange
+        var tempDir = Path.Combine(Path.GetTempPath(), $"SessionsPythonPluginTests_{Guid.NewGuid():N}");
+        var allowedDir = Path.Combine(tempDir, "allowed");
+        var outsideDir = Path.Combine(tempDir, "outside");
+        Directory.CreateDirectory(allowedDir);
+        Directory.CreateDirectory(outsideDir);
+
+        try
+        {
+            var downloadPath = Path.Combine(allowedDir, "download.txt");
+            var outsideFile = Path.Combine(outsideDir, "outside.txt");
+            await File.WriteAllTextAsync(downloadPath, "safe");
+            await File.WriteAllTextAsync(outsideFile, "outside");
+
+            using var messageHandler = new BlockingHttpMessageHandler(new byte[] { 1, 2, 3 });
+            using var httpClient = new HttpClient(messageHandler, disposeHandler: false);
+            var httpClientFactoryMock = new Mock<IHttpClientFactory>();
+            httpClientFactoryMock.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+
+            var settings = new SessionsPythonSettings(
+                sessionId: Guid.NewGuid().ToString(),
+                endpoint: new Uri("http://localhost:8888"))
+            {
+                AllowedDomains = ["localhost"],
+                AllowedDownloadDirectories = new[] { allowedDir }
+            };
+
+            var plugin = new SessionsPythonPlugin(settings, httpClientFactoryMock.Object);
+            var downloadTask = plugin.DownloadFileAsync("test.txt", downloadPath);
+            await messageHandler.RequestReceived;
+
+            File.Delete(downloadPath);
+            try
+            {
+                File.CreateSymbolicLink(downloadPath, outsideFile);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                messageHandler.ReleaseResponse();
+                await downloadTask;
+                return;
+            }
+
+            // Act
+            messageHandler.ReleaseResponse();
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => downloadTask);
+
+            // Assert
+            Assert.Contains("Failed to write file to disk", exception.Message);
+            Assert.Equal("outside", await File.ReadAllTextAsync(outsideFile));
         }
         finally
         {
@@ -642,7 +829,8 @@ public sealed class SessionsPythonPluginTests : IDisposable
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => plugin.UploadFileAsync("test.txt", disallowedFile));
 
-            Assert.Contains("not within allowed upload directories", exception.Message);
+            Assert.Contains("not within allowed directories", exception.Message);
+            Assert.Null(this._messageHandlerStub.RequestUri);
         }
         finally
         {
@@ -676,7 +864,8 @@ public sealed class SessionsPythonPluginTests : IDisposable
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => plugin.UploadFileAsync("test.txt", traversalPath));
 
-        Assert.Contains("not within allowed upload directories", exception.Message);
+        Assert.Contains("not within allowed directories", exception.Message);
+        Assert.Null(this._messageHandlerStub.RequestUri);
     }
 
     public void Dispose()
@@ -696,6 +885,31 @@ public sealed class SessionsPythonPluginTests : IDisposable
         }
         catch (UnauthorizedAccessException)
         {
+        }
+    }
+
+    private sealed class BlockingHttpMessageHandler(byte[] responseContent) : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _requestReceived =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _releaseResponse =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal Task RequestReceived => this._requestReceived.Task;
+
+        internal void ReleaseResponse() => this._releaseResponse.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            this._requestReceived.TrySetResult();
+            await this._releaseResponse.Task.WaitAsync(cancellationToken);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(responseContent),
+            };
         }
     }
 }

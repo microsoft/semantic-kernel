@@ -1,17 +1,20 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import numpy as np
 from pytest import fixture, mark, raises
 from redis.asyncio.client import Redis
 
+import semantic_kernel.connectors.redis as redis_module
 from semantic_kernel.connectors.redis import (
     RedisCollectionTypes,
     RedisHashsetCollection,
     RedisJsonCollection,
     RedisStore,
 )
+from semantic_kernel.data.vector import VectorSearchOptions, VectorStoreCollectionDefinition, VectorStoreField
 from semantic_kernel.exceptions import VectorStoreInitializationException, VectorStoreOperationException
 
 BASE_PATH = "redis.asyncio.client.Redis"
@@ -312,3 +315,138 @@ async def test_create_index_manual(collection_hash, mock_ensure_collection_exist
 async def test_create_index_fail(collection_hash, mock_ensure_collection_exists):
     with raises(VectorStoreOperationException, match="Invalid index type supplied."):
         await collection_hash.ensure_collection_exists(index_definition="index_definition", fields="fields")
+
+
+async def test_process_search_results_with_legacy_redisvl_api():
+    results = object()
+    query = object()
+
+    def legacy_process_results(results_arg, query_arg, storage_type):
+        assert results_arg is results
+        assert query_arg is query
+        assert storage_type is redis_module.StorageType.HASH
+        return [{"id": "legacy"}]
+
+    with patch.object(redis_module, "process_results", new=legacy_process_results):
+        processed = await redis_module._process_search_results(
+            results,
+            query,
+            "test",
+            object(),
+            redis_module.RedisCollectionTypes.HASHSET,
+        )
+
+    assert processed == [{"id": "legacy"}]
+
+
+async def test_process_search_results_with_current_redisvl_api():
+    results = object()
+    query = object()
+    expected_schema = object()
+    index = type("Index", (), {"schema": expected_schema})()
+    redis_database = object()
+
+    def current_process_results(results_arg, query_arg, schema):
+        assert results_arg is results
+        assert query_arg is query
+        assert schema is expected_schema
+        return [{"id": "current"}]
+
+    with (
+        patch.object(redis_module, "process_results", new=current_process_results),
+        patch.object(
+            redis_module.AsyncSearchIndex,
+            "from_existing",
+            new=AsyncMock(return_value=index),
+        ) as from_existing,
+    ):
+        processed = await redis_module._process_search_results(
+            results,
+            query,
+            "test",
+            redis_database,
+            redis_module.RedisCollectionTypes.HASHSET,
+        )
+
+    from_existing.assert_awaited_once_with(name="test", redis_client=redis_database)
+    assert processed == [{"id": "current"}]
+
+
+def test_hash_deserialization_handles_omitted_vector(collection_hash):
+    records = collection_hash._deserialize_store_models_to_dicts([{"id": "id1", "content": "content"}])
+
+    assert records[0]["vector"] is None
+
+
+@fixture
+def aliased_definition():
+    return VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="content", type="str", storage_name="doc_content", is_indexed=True),
+            VectorStoreField("vector", name="vector", dimensions=3, type="float", storage_name="doc_vector"),
+        ]
+    )
+
+
+@fixture
+def aliased_collection(request, redis_unit_test_env, aliased_definition):
+    return request.param(
+        record_type=dict,
+        collection_name="test",
+        definition=aliased_definition,
+        env_file_path="test.env",
+    )
+
+
+@mark.parametrize("aliased_collection", [RedisHashsetCollection, RedisJsonCollection], indirect=True)
+@mark.parametrize("include_vectors", [True, False])
+def test_search_returns_storage_names(aliased_collection, include_vectors):
+    query = aliased_collection._construct_vector_query(
+        [1.0, 2.0, 3.0], VectorSearchOptions(include_vectors=include_vectors)
+    )
+
+    expected = {"vector_distance", "id", "doc_content"} | ({"doc_vector"} if include_vectors else set())
+    assert set(query._return_fields) == expected
+
+
+@mark.parametrize("aliased_collection", [RedisHashsetCollection], indirect=True)
+async def test_hash_search_returns_aliased_fields(aliased_collection):
+    stored = {
+        "doc_content": "hello",
+        "doc_vector": np.array([1.0, 2.0, 3.0], dtype=np.float32).tobytes(),
+        "vector_distance": "0.25",
+    }
+    returned: list[str] = []
+
+    async def fake_search(query, query_params=None):
+        # Like RediSearch, return only the attributes named in RETURN.
+        args = query.get_args()
+        start = args.index("RETURN")
+        returned.extend(args[start + 2 : start + 2 + args[start + 1]])
+        doc = {"id": "key1"} | {name: stored[name] for name in returned if name in stored}
+        return SimpleNamespace(docs=[SimpleNamespace(**doc)], total=1)
+
+    async def fake_process(results, query, collection_name, redis_database, collection_type):
+        return [dict(doc.__dict__) for doc in results.docs]
+
+    with (
+        patch(f"{BASE_PATH_FT}.search", new=AsyncMock(side_effect=fake_search)),
+        patch.object(redis_module, "_process_search_results", new=fake_process),
+    ):
+        results = await aliased_collection.search(vector=[1.0, 2.0, 3.0], top=3, include_vectors=True)
+        records = [result.record async for result in results.results]
+
+    assert returned == ["vector_distance", "id", "doc_content", "doc_vector"]
+    assert records == [{"id": "key1", "content": "hello", "vector": [1.0, 2.0, 3.0]}]
+
+
+@mark.parametrize("aliased_collection", [RedisHashsetCollection], indirect=True)
+def test_hash_deserialization_decodes_aliased_vector(aliased_collection):
+    vector = np.array([1.0, 2.0, 3.0], dtype=np.float32).tobytes()
+    store_record = {"id": "key1", "doc_content": "hello", "doc_vector": vector}
+
+    records = aliased_collection._deserialize_store_models_to_dicts([store_record])
+    record = aliased_collection._deserialize_dict_to_data_model(records[0], include_vectors=True)
+
+    assert record == {"id": "key1", "content": "hello", "vector": [1.0, 2.0, 3.0]}
