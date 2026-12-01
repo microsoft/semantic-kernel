@@ -187,7 +187,7 @@ public static class CopilotAgentPluginKernelExtensions
                     ["client-request-id"] = Guid.NewGuid().ToString()
                 };
 
-                var currentHeaders = operation.BuildHeaders(arguments);
+                var currentHeaders = operation.BuildHeaders(arguments, options?.ParameterExclusions?.Parameters);
                 var finalHeaders = defaultHeaders.Concat(currentHeaders).ToDictionary(k => k.Key, v => v.Value);
                 return finalHeaders;
             }
