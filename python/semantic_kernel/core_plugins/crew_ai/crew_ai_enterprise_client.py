@@ -53,7 +53,17 @@ class CrewAIEnterpriseClient:
 
     @session.setter
     def session(self, value: aiohttp.ClientSession | None) -> None:
-        """Replace the HTTP client session (used by tests and by callers)."""
+        """Replace the HTTP client session (used by tests and by callers).
+
+        A synchronous setter cannot close an aiohttp session, so replacement is
+        rejected while this client still owns an open session. Close that session
+        (or exit the client context) first, then assign a new one.
+        """
+        if self._owns_session and self._session is not None and not self._session.closed:
+            raise RuntimeError(
+                "Cannot replace the HTTP client session while this client still "
+                "owns an open session. Close the owned session first, then assign."
+            )
         self._session = value
         self._owns_session = False
 

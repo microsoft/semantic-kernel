@@ -136,3 +136,35 @@ async def test_aexit_closes_client_created_session():
         assert not session.closed
     assert session.closed
 
+
+async def test_setter_rejects_replacement_of_owned_open_session():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    owned = client.session
+    try:
+        replacement = aiohttp.ClientSession()
+        try:
+            with pytest.raises(RuntimeError, match="owns an open session"):
+                client.session = replacement
+            assert client.session is owned
+            assert not owned.closed
+        finally:
+            await replacement.close()
+    finally:
+        if not owned.closed:
+            await owned.close()
+
+
+async def test_setter_allows_replacement_after_owned_session_is_closed():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    owned = client.session
+    await owned.close()
+    replacement = aiohttp.ClientSession()
+    try:
+        client.session = replacement
+        assert client.session is replacement
+        async with client:
+            pass
+        assert not replacement.closed
+    finally:
+        if not replacement.closed:
+            await replacement.close()
