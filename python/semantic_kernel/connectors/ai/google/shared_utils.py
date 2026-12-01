@@ -13,19 +13,23 @@ from semantic_kernel.exceptions.service_exceptions import ServiceInvalidRequestE
 logger: logging.Logger = logging.getLogger(__name__)
 
 
-def filter_system_message(chat_history: ChatHistory) -> str | None:
-    """Filter the first system message from the chat history.
+SYSTEM_INSTRUCTION_ROLES = (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)
 
-    If there are multiple system messages, raise an error.
-    If there are no system messages, return None.
+
+def filter_system_message(chat_history: ChatHistory) -> str | None:
+    """Filter the first system or developer message from the chat history.
+
+    Gemini has no developer role, so developer messages are treated as system
+    instructions. If there are multiple system/developer messages, raise an error.
+    If there are none, return None.
     """
-    if len([message for message in chat_history if message.role == AuthorRole.SYSTEM]) > 1:
+    if sum(1 for message in chat_history if message.role in SYSTEM_INSTRUCTION_ROLES) > 1:
         raise ServiceInvalidRequestError(
-            "Multiple system messages in chat history. Only one system message is expected."
+            "Multiple system or developer messages in chat history. Only one system instruction is expected."
         )
 
     for message in chat_history:
-        if message.role == AuthorRole.SYSTEM:
+        if message.role in SYSTEM_INSTRUCTION_ROLES:
             return message.content
 
     return None
