@@ -8,7 +8,6 @@ from typing_extensions import deprecated
 
 from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR
 from semantic_kernel.contents.const import FUNCTION_RESULT_CONTENT_TAG, TEXT_CONTENT_TAG, ContentTypes
-from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.kernel_content import KernelContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
@@ -106,6 +105,8 @@ class FunctionResultContent(KernelContent):
         element = Element(self.tag)
         if self.id:
             element.set("id", self.id)
+        if self.call_id:
+            element.set("call_id", self.call_id)
         if self.name:
             element.set("name", self.name)
         element.text = str(self.result)
@@ -118,7 +119,12 @@ class FunctionResultContent(KernelContent):
             raise ContentInitializationError(f"Element tag is not {cls.tag}")  # pragma: no cover
         # An empty result renders as a self-closing element, whose text parses back as None.
         result = element.text if element.text is not None else ""
-        return cls(id=element.get("id", ""), result=result, name=element.get("name", None))
+        return cls(
+            id=element.get("id", ""),
+            call_id=element.get("call_id"),
+            result=result,
+            name=element.get("name", None),
+        )
 
     @classmethod
     def from_function_call_content_and_result(
@@ -140,12 +146,6 @@ class FunctionResultContent(KernelContent):
         if isinstance(result, TextContent):
             res = result.text
         elif isinstance(result, ChatMessageContent):
-            if isinstance(result.items[0], TextContent):
-                res = result.items[0].text
-            elif isinstance(result.items[0], ImageContent):
-                res = result.items[0].data_uri
-            elif isinstance(result.items[0], FunctionResultContent):
-                res = result.items[0].result
             res = str(result)
         else:
             res = result
