@@ -161,12 +161,13 @@ public sealed class RestApiOperation
     /// <param name="arguments">The operation arguments.</param>
     /// <param name="serverUrlOverride">Override for REST API operation server url.</param>
     /// <param name="apiHostUrl">The URL of REST API host.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The operation Url.</returns>
-    internal Uri BuildOperationUrl(IDictionary<string, object?> arguments, Uri? serverUrlOverride = null, Uri? apiHostUrl = null)
+    internal Uri BuildOperationUrl(IDictionary<string, object?> arguments, Uri? serverUrlOverride = null, Uri? apiHostUrl = null, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var serverUrl = this.GetServerUrl(serverUrlOverride, apiHostUrl, arguments);
 
-        var path = this.BuildPath(this.Path, arguments);
+        var path = this.BuildPath(this.Path, arguments, excludedParameters);
 
         var url = new Uri(serverUrl, $"{path.TrimStart('/')}");
 
@@ -210,12 +211,13 @@ public sealed class RestApiOperation
     /// Builds operation request headers.
     /// </summary>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The request headers.</returns>
-    internal IDictionary<string, string> BuildHeaders(IDictionary<string, object?> arguments)
+    internal IDictionary<string, string> BuildHeaders(IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var headers = new Dictionary<string, string>();
 
-        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Header);
+        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Header && excludedParameters?.Contains(p) != true);
 
         foreach (var parameter in parameters)
         {
@@ -246,12 +248,13 @@ public sealed class RestApiOperation
     /// Builds the operation query string.
     /// </summary>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The query string.</returns>
-    internal string BuildQueryString(IDictionary<string, object?> arguments)
+    internal string BuildQueryString(IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var segments = new List<string>();
 
-        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Query);
+        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Query && excludedParameters?.Contains(p) != true);
 
         foreach (var parameter in parameters)
         {
@@ -316,13 +319,19 @@ public sealed class RestApiOperation
     /// </summary>
     /// <param name="pathTemplate">The original path template.</param>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The path.</returns>
-    private string BuildPath(string pathTemplate, IDictionary<string, object?> arguments)
+    private string BuildPath(string pathTemplate, IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters)
     {
         var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Path);
 
         foreach (var parameter in parameters)
         {
+            if (excludedParameters?.Contains(parameter) == true)
+            {
+                throw new KernelException($"Cannot build the path for operation '{this.Id}' because path parameter '{parameter.Name}' was removed by the parameter filter.");
+            }
+
             var argument = this.GetArgumentForParameter(arguments, parameter);
             if (argument == null)
             {
