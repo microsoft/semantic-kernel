@@ -224,5 +224,6 @@ class AgentGroupChat(AgentChat):
         reducer = cast(ChatHistoryReducer, result)
         reduced_history = deepcopy(reducer.messages)
         await self.reset()
-        await self.add_chat_messages(reduced_history)
+        # Fresh channels receive this history when they are created.
+        self.history.extend(reduced_history)
         return True
