@@ -250,6 +250,74 @@ async def test_upsert_with_vector_storage_name_pydantic_model():
     await collection.ensure_collection_deleted()
 
 
+@vectorstoremodel
+class OverlappingNamesModel(BaseModel):
+    id: Annotated[str, VectorStoreField("key", type="str")]
+    vec: Annotated[str, VectorStoreField("data", storage_name="content", type="str")] = "test content"
+    embedding: Annotated[
+        list[float] | None,
+        VectorStoreField(
+            "vector",
+            storage_name="vec",
+            dimensions=5,
+            index_kind="flat",
+            distance_function="dot_prod",
+            type="float",
+        ),
+    ] = None
+
+
+def overlapping_names_definition() -> VectorStoreCollectionDefinition:
+    return VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="vec", storage_name="content", type="str"),
+            VectorStoreField(
+                "vector",
+                name="embedding",
+                storage_name="vec",
+                dimensions=5,
+                index_kind="flat",
+                distance_function="dot_prod",
+                type="float",
+            ),
+        ]
+    )
+
+
+async def test_upsert_with_overlapping_vector_and_data_names_pydantic_model():
+    """A data field named like the vector's storage_name must not shadow the vector."""
+    collection = FaissCollection(
+        record_type=OverlappingNamesModel, definition=overlapping_names_definition(), collection_name="test-overlap"
+    )
+    record = OverlappingNamesModel(id="testid", vec="unrelated", embedding=[1.0, 0.0, 0.0, 0.0, 0.0])
+    await collection.ensure_collection_exists()
+
+    assert await collection.upsert(record) == "testid"
+    assert collection.indexes["embedding"].ntotal == 1
+    # Assert the indexed vector itself, so the data field cannot pass as the vector.
+    assert collection.indexes["embedding"].reconstruct(0) == approx([1.0, 0.0, 0.0, 0.0, 0.0])
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], top=1, include_vectors=True)
+    assert [result.record async for result in results.results] == [record]
+    await collection.ensure_collection_deleted()
+
+
+async def test_upsert_with_overlapping_vector_and_data_names_dict_record():
+    """The dict path serializes storage names, where the vector's storage_name is the vector."""
+    collection = FaissCollection(
+        record_type=dict, definition=overlapping_names_definition(), collection_name="test-overlap-dict"
+    )
+    record = {"id": "testid", "vec": "unrelated", "embedding": [1.0, 0.0, 0.0, 0.0, 0.0]}
+    await collection.ensure_collection_exists()
+
+    assert await collection.upsert(record) == "testid"
+    assert collection.indexes["embedding"].ntotal == 1
+    assert collection.indexes["embedding"].reconstruct(0) == approx([1.0, 0.0, 0.0, 0.0, 0.0])
+
+    await collection.ensure_collection_deleted()
+
+
 async def test_upsert_with_custom_to_dict_logical_names(aliased_definition):
     """A custom to_dict that emits the logical key name must still resolve."""
     aliased_definition.to_dict = lambda record, **kwargs: {

@@ -71,11 +71,16 @@ def _create_index(field: VectorStoreField) -> faiss.Index:
 
 
 def _vector_value(record: dict[str, Any], vector_field: VectorStoreField) -> Any:
-    """Read a vector from a serialized record under either its storage or logical name.
+    """Read a vector under the name the record's serializer used.
 
-    The dict path serializes with the field's storage_name, while a pydantic
-    model_dump() and a custom to_dict() may keep the logical name.
+    InMemoryCollection records carry the names from serialization, so a data
+    field whose logical name equals the vector's storage_name cannot shadow it.
+    A plain dict falls back to the storage name, then the logical name.
     """
+    serialized_field_names = getattr(record, "serialized_field_names", None) or {}
+    name = serialized_field_names.get(vector_field.name)
+    if name is not None and name in record:
+        return record[name]
     storage_name = vector_field.storage_name or vector_field.name
     if storage_name in record:
         return record[storage_name]
