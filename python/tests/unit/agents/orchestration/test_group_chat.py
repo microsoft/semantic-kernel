@@ -98,6 +98,42 @@ async def test_invoke():
         assert mock_invoke_stream.call_count == 3
 
 
+async def test_invoke_twice_with_the_same_orchestration():
+    """Test that a second invoke of the same orchestration runs the agents again with fresh manager state."""
+    speakers: list[str] = []
+
+    class RecordingMockAgent(MockAgent):
+        async def invoke_stream(self, *args, **kwargs):
+            speakers.append(self.name)
+            async for item in super().invoke_stream(*args, **kwargs):
+                yield item
+
+    agent_a = RecordingMockAgent(name="agent_a", description="test agent")
+    agent_b = RecordingMockAgent(name="agent_b", description="test agent")
+    orchestration = GroupChatOrchestration(
+        members=[agent_a, agent_b],
+        manager=RoundRobinGroupChatManager(max_rounds=3),
+    )
+
+    runtime = InProcessRuntime()
+    runtime.start()
+
+    try:
+        first_result = await (await orchestration.invoke(task="first task", runtime=runtime)).get(1.0)
+        first_speakers = speakers[:]
+        speakers.clear()
+        second_result = await (await orchestration.invoke(task="second task", runtime=runtime)).get(1.0)
+    finally:
+        await runtime.stop_when_idle()
+
+    assert first_speakers == ["agent_a", "agent_b", "agent_a"]
+    assert first_result.content == "mock_response"
+    # The second run must not reuse the round count or round-robin position of the first run.
+    assert speakers == ["agent_a", "agent_b", "agent_a"]
+    assert second_result.role == AuthorRole.ASSISTANT
+    assert second_result.content == "mock_response"
+
+
 async def test_invoke_with_list():
     """Test the invoke method of the GroupChatOrchestration with a list of messages."""
     with (

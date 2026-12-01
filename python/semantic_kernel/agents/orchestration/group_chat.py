@@ -152,6 +152,10 @@ class GroupChatManager(KernelBaseModel, ABC):
 
     human_response_function: Callable[[ChatHistory], Awaitable[ChatMessageContent] | ChatMessageContent] | None = None
 
+    def _reset(self) -> None:
+        """Reset the per-run state so that every invocation of the orchestration starts fresh."""
+        self.current_round = 0
+
     @abstractmethod
     async def should_request_user_input(self, chat_history: ChatHistory) -> BooleanResult:
         """Check if the group chat should request user input.
@@ -211,6 +215,11 @@ class RoundRobinGroupChatManager(GroupChatManager):
     """A round-robin group chat manager."""
 
     current_index: int = 0
+
+    @override
+    def _reset(self) -> None:
+        super()._reset()
+        self.current_index = 0
 
     @override
     async def should_request_user_input(self, chat_history: ChatHistory) -> BooleanResult:
@@ -425,6 +434,9 @@ class GroupChatOrchestration(OrchestrationBase[TIn, TOut]):
         too slow), it might send a request to the next agent before the other actors
         have the necessary context.
         """
+        # The manager is shared by every invocation of this orchestration, so clear the
+        # state left by a previous run (round count, round-robin position) before starting.
+        self._manager._reset()
 
         async def send_start_message(agent: Agent) -> None:
             target_actor_id = await runtime.get(self._get_agent_actor_type(agent, internal_topic_type))
