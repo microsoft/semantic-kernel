@@ -177,6 +177,14 @@ def test_callable_filter_on_assignment_line(google_search):
     assert "&cr=countryUS" in google_search._build_query("test query", options)
 
 
+@pytest.mark.parametrize("use_us,expected", [(True, "countryUS"), (False, "countryCA")])
+def test_callable_filter_uses_only_the_lambda_passed_in(google_search, use_us, expected):
+    """Test that a lambda filter is applied, not another lambda on the same source line."""
+    f = (lambda x: x.cr == "countryUS") if use_us else (lambda x: x.cr == "countryCA")
+
+    assert google_search._build_query("test query", SearchOptions(filter=f)).endswith(f"&cr={expected}")
+
+
 @pytest.mark.parametrize(
     "filter_lambda,exception_type",
     [

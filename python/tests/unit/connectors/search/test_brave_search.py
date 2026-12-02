@@ -291,6 +291,14 @@ def test_callable_filter_ignores_comparisons_outside_the_lambda(brave_search):
     assert brave_search._parse_filter_lambda(options.filter) == [{"country": "US"}]
 
 
+@pytest.mark.parametrize("use_us,expected", [(True, "US"), (False, "CA")])
+def test_callable_filter_uses_only_the_lambda_passed_in(brave_search, use_us, expected):
+    """Test that a lambda filter is applied, not another lambda on the same source line."""
+    f = (lambda x: x.country == "US") if use_us else (lambda x: x.country == "CA")
+
+    assert brave_search._build_request_parameters("test query", SearchOptions(filter=f))["country"] == expected
+
+
 @pytest.mark.parametrize(
     "filter_lambda,exception_type",
     [

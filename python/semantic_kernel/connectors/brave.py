@@ -1,17 +1,15 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-import ast
 import logging
 import sys
 from collections.abc import AsyncIterable, Callable
-from inspect import getsource
 from typing import Any, ClassVar, Final, Literal
 from urllib.parse import unquote_plus
 
 from httpx import AsyncClient, HTTPStatusError, RequestError
 from pydantic import Field, SecretStr, ValidationError
 
-from semantic_kernel.connectors._search_shared import SearchLambdaVisitor
+from semantic_kernel.connectors._search_shared import SearchLambdaVisitor, get_filter_nodes
 from semantic_kernel.data.text_search import (
     KernelSearchResults,
     SearchOptions,
@@ -257,13 +255,8 @@ class BraveSearch(KernelBaseModel, TextSearch):
 
     def _parse_filter_lambda(self, filter_lambda: Callable | str) -> list[dict[str, str]]:
         """Parse a string lambda or string expression into a list of {field: value} dicts using AST."""
-        expr = filter_lambda if isinstance(filter_lambda, str) else getsource(filter_lambda).strip()
-        # getsource returns the whole source line (often an assignment), so parse it as a statement
-        # and only visit the lambdas in it.
-        tree = ast.parse(expr)
-        lambdas: list[ast.AST] = [node for node in ast.walk(tree) if isinstance(node, ast.Lambda)]
         visitor = SearchLambdaVisitor(valid_parameters=QUERY_PARAMETERS)
-        for node in lambdas or [tree]:
+        for node in get_filter_nodes(filter_lambda):
             visitor.visit(node)
         return visitor.filters
 
