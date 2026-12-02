@@ -119,6 +119,7 @@ class NvidiaTextEmbedding(NvidiaHandler, EmbeddingGeneratorBase):
             if not isinstance(settings, NvidiaEmbeddingPromptExecutionSettings):
                 settings = self.get_prompt_execution_settings_from_settings(settings)
         assert isinstance(settings, NvidiaEmbeddingPromptExecutionSettings)  # nosec
+        settings = settings.model_copy(deep=True)
         if settings.ai_model_id is None:
             settings.ai_model_id = self.ai_model_id
         for key, value in kwargs.items():
@@ -134,7 +135,7 @@ class NvidiaTextEmbedding(NvidiaHandler, EmbeddingGeneratorBase):
         raw_embeddings = []
         tasks = []
 
-        batch_size = batch_size or len(texts)
+        batch_size = batch_size or len(texts) or 1
         for i in range(0, len(texts), batch_size):
             batch = texts[i : i + batch_size]
             batch_settings = copy.deepcopy(settings)
