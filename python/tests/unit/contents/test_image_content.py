@@ -98,3 +98,15 @@ def test_image_content_xml_unsafe_payload_prompt_roundtrip():
     parsed_item = history.messages[0].items[0]
     assert isinstance(parsed_item, ImageContent)
     assert parsed_item.data == raw_payload
+
+
+def test_image_content_raw_utf8_bytes_encoded_as_base64():
+    """Test ImageContent with valid UTF-8 raw bytes encodes data_string and data_uri as base64."""
+    image = ImageContent(data=b"image data", mime_type="image/png")
+    assert image.data_string == "aW1hZ2UgZGF0YQ=="
+    assert image.data_uri == "data:image/png;base64,aW1hZ2UgZGF0YQ=="
+
+    image.data = "plain text"
+    assert image.data == b"plain text"
+    assert image.data_string == "plain text"
+    assert image.data_uri == "data:image/png;,plain text"

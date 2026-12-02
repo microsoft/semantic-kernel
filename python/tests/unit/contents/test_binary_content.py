@@ -322,3 +322,21 @@ def test_binary_content_raw_bytes_then_plain_text_assignment():
     content.data = "plain text"
     assert content.data == b"plain text"
     assert content.data_uri == "data:text/plain;,plain text"
+
+
+def test_audio_and_binary_content_raw_utf8_bytes_encoded_as_base64():
+    """Test raw binary bytes that happen to be valid UTF-8 still encode as base64, while string updates stay plain."""
+    from semantic_kernel.contents.audio_content import AudioContent
+
+    audio = AudioContent(data=b"audio data", mime_type="audio/wav")
+    assert audio.data_string == "YXVkaW8gZGF0YQ=="
+    assert audio.data_uri == "data:audio/wav;base64,YXVkaW8gZGF0YQ=="
+
+    audio.data = "plain text"
+    assert audio.data == b"plain text"
+    assert audio.data_string == "plain text"
+    assert audio.data_uri == "data:audio/wav;,plain text"
+
+    content = BinaryContent(data=b"valid utf8 bytes", mime_type="application/octet-stream")
+    assert content.data_string == "dmFsaWQgdXRmOCBieXRlcw=="
+    assert content.data_uri == "data:application/octet-stream;base64,dmFsaWQgdXRmOCBieXRlcw=="

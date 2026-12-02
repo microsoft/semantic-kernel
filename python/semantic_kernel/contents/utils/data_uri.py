@@ -8,7 +8,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any, TypeVar
 
 from numpy import ndarray
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, PrivateAttr, ValidationError, field_validator
 from pydantic_core import Url
 
 from semantic_kernel.exceptions import ContentInitializationError
@@ -58,6 +58,7 @@ class DataUri(KernelBaseModel, validate_assignment=True):
     mime_type: str | None = None
     parameters: MutableMapping[str, str] = Field(default_factory=dict)
     data_format: str | None = None
+    _is_raw_binary: bool = PrivateAttr(default=False)
 
     def __init__(
         self,
@@ -83,10 +84,13 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             kwargs: Any additional arguments.
         """
         args: dict[str, Any] = {}
+        is_raw_binary = False
         if data_bytes is not None:
             args["data_bytes"] = data_bytes
+            is_raw_binary = True
         if data_array is not None:
             args["data_array"] = data_array
+            is_raw_binary = True
 
         if mime_type is not None:
             args["mime_type"] = mime_type
@@ -106,19 +110,23 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         if "data_array" not in args and "data_bytes" not in args:
             raise ContentInitializationError("Either data_bytes, data_str or data_array must be provided.")
         super().__init__(**args, **kwargs)
+        self._is_raw_binary = is_raw_binary
 
     def update_data(self, value: str | bytes | ndarray) -> None:
         """Update the data, using either a string, bytes, or ndarray."""
         match value:
             case ndarray():
                 self.data_array = value
+                self._is_raw_binary = True
             case str():
                 if self.data_format and self.data_format.lower() == "base64":
                     self.data_bytes = base64.b64decode(value, validate=True)
                 else:
                     self.data_bytes = value.encode("utf-8")
+                self._is_raw_binary = False
             case _:
                 self.data_bytes = value
+                self._is_raw_binary = True
 
     @field_validator("parameters", mode="before")
     def _validate_parameters(cls, value: list[str] | dict[str, str] | None) -> dict[str, str]:
@@ -173,7 +181,7 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             return "base64"
         raw = self.data_array.tobytes() if self.data_array is not None else self.data_bytes
         if raw is not None:
-            if not self.data_format and _should_encode_as_base64(raw):
+            if not self.data_format and (self._is_raw_binary or _should_encode_as_base64(raw)):
                 return "base64"
             try:
                 raw.decode("utf-8")
