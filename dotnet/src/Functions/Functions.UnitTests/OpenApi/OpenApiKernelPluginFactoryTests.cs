@@ -45,7 +45,8 @@ public sealed class OpenApiKernelPluginFactoryTests
                 AllowedBaseUrls =
                 [
                     new Uri("https://my-key-vault.vault.azure.net"),
-                    new Uri("https://server-override.com")
+                    new Uri("https://server-override.com"),
+                    new Uri("http://localhost:3001/openapi.json")
                 ]
             }
         };
@@ -92,6 +93,10 @@ public sealed class OpenApiKernelPluginFactoryTests
     {
         // Arrange
         await using var server = new RedirectLoopbackServer();
+        this._executionParameters.ServerUrlValidationOptions = new RestApiOperationServerUrlValidationOptions
+        {
+            AllowedBaseUrls = [server.BaseUri]
+        };
 
         // Act
         await Assert.ThrowsAsync<HttpOperationException>(() =>
@@ -102,6 +107,194 @@ public sealed class OpenApiKernelPluginFactoryTests
 
         // Assert
         Assert.False(server.RedirectTargetContacted);
+    }
+
+    [Fact]
+    public async Task ItRejectsUnsupportedDocumentUrisBeforeInvokingCallbacksAsync()
+    {
+        using var handler = new HttpMessageHandlerStub();
+        using var httpClient = new HttpClient(handler);
+        var callbackInvoked = false;
+        var parameters = new OpenApiFunctionExecutionParameters
+        {
+            HttpClient = httpClient,
+            AuthCallback = (_, _) =>
+            {
+                callbackInvoked = true;
+                throw new InvalidOperationException("The callback should not be invoked.");
+            }
+        };
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            OpenApiKernelPluginFactory.CreateFromOpenApiAsync("testPlugin", new Uri("urn:example:document"), parameters));
+
+        Assert.False(callbackInvoked, "Document URI validation must run before the callback.");
+        Assert.Null(handler.RequestUri);
+        Assert.Contains("scheme 'urn' is not allowed", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ItDoesNotSendParametersRemovedByParameterFilterAsync(bool isRequired, bool supplyExcludedArguments)
+    {
+        // Arrange
+        using var handler = new HttpMessageHandlerStub();
+        using var httpClient = new HttpClient(handler);
+
+        var operation = new RestApiOperation(
+            id: "createItem",
+            servers: [new RestApiServer("https://api.example.com/")],
+            path: "items",
+            method: HttpMethod.Post,
+            description: "parameter filter test",
+            parameters:
+            [
+                new RestApiParameter("kept", "string", isRequired: false, expand: false, RestApiParameterLocation.Query),
+                new RestApiParameter("removed", "string", isRequired, expand: false, RestApiParameterLocation.Query),
+                new RestApiParameter("removed-header", "string", isRequired, expand: false, RestApiParameterLocation.Header),
+            ],
+            responses: new Dictionary<string, RestApiExpectedResponse>(),
+            securityRequirements: [],
+            payload: new RestApiPayload(
+                "application/json",
+                [
+                    new RestApiPayloadProperty("title", "string", isRequired: false, properties: []),
+                    new RestApiPayloadProperty("removedProperty", "string", isRequired, properties: []),
+                ]));
+        var specification = new RestApiSpecification(new RestApiInfo(), null, [operation]);
+        var executionParameters = new OpenApiFunctionExecutionParameters
+        {
+            HttpClient = httpClient,
+            EnableDynamicPayload = true,
+            ParameterFilter = context => context.Parameter.Name.StartsWith("removed", StringComparison.Ordinal) ? null : context.Parameter,
+            ServerUrlValidationOptions = new RestApiOperationServerUrlValidationOptions
+            {
+                AllowedBaseUrls = [new Uri("https://api.example.com/")]
+            }
+        };
+        var plugin = OpenApiKernelPluginFactory.CreateFromOpenApi("testPlugin", specification, executionParameters);
+        var arguments = new KernelArguments
+        {
+            ["kept"] = "kept-value",
+            ["title"] = "title-value",
+        };
+        if (supplyExcludedArguments)
+        {
+            arguments["removed"] = "removed-value";
+            arguments["removed-header"] = "removed-value";
+            arguments["removed_header"] = "removed-value";
+            arguments["removedProperty"] = "removed-value";
+        }
+
+        // Act
+        await new Kernel().InvokeAsync(plugin["createItem"], arguments);
+
+        // Assert
+        Assert.NotNull(handler.RequestUri);
+        Assert.Equal("?kept=kept-value", handler.RequestUri.Query);
+        Assert.NotNull(handler.RequestHeaders);
+        Assert.False(handler.RequestHeaders.Contains("removed-header"));
+        Assert.NotNull(handler.RequestContent);
+        var payload = JsonNode.Parse(Encoding.UTF8.GetString(handler.RequestContent));
+        Assert.NotNull(payload);
+        Assert.Equal("title-value", payload["title"]?.GetValue<string>());
+        Assert.Null(payload["removedProperty"]);
+    }
+
+    [Theory]
+    [InlineData("item_id")]
+    [InlineData("item-id")]
+    public async Task ItOmitsOnlyTheFilteredMembersWhenArgumentNamesOverlapAsync(string headerName)
+    {
+        using var handler = new HttpMessageHandlerStub();
+        using var httpClient = new HttpClient(handler);
+
+        var excludedParent = new RestApiPayloadProperty("excluded", "object", isRequired: false,
+            properties: [new RestApiPayloadProperty("title", "string", isRequired: true, properties: [])]);
+        var retainedParent = new RestApiPayloadProperty("retained", "object", isRequired: false,
+            properties: [new RestApiPayloadProperty("title", "string", isRequired: true, properties: [])]);
+        var operation = new RestApiOperation(
+            id: "createItem",
+            servers: [new RestApiServer("https://api.example.com/")],
+            path: "items",
+            method: HttpMethod.Post,
+            description: null,
+            parameters:
+            [
+                new RestApiParameter("item_id", "string", isRequired: true, expand: false, RestApiParameterLocation.Query),
+                new RestApiParameter(headerName, "string", isRequired: true, expand: false, RestApiParameterLocation.Header),
+            ],
+            responses: new Dictionary<string, RestApiExpectedResponse>(),
+            securityRequirements: [],
+            payload: new RestApiPayload("application/json", [excludedParent, retainedParent]));
+        var plugin = OpenApiKernelPluginFactory.CreateFromOpenApi(
+            "testPlugin",
+            new RestApiSpecification(new RestApiInfo(), null, [operation]),
+            new OpenApiFunctionExecutionParameters
+            {
+                HttpClient = httpClient,
+                EnableDynamicPayload = true,
+                ParameterFilter = context => context.Parameter.Location == RestApiParameterLocation.Header ||
+                    ReferenceEquals(context.Parent, excludedParent) ? null : context.Parameter,
+                ServerUrlValidationOptions = new RestApiOperationServerUrlValidationOptions
+                {
+                    AllowedBaseUrls = [new Uri("https://api.example.com/")]
+                }
+            });
+
+        await new Kernel().InvokeAsync(plugin["createItem"], new KernelArguments { ["item_id"] = "shared-value", ["title"] = "shared-title" });
+
+        Assert.NotNull(handler.RequestUri);
+        Assert.Equal("?item_id=shared-value", handler.RequestUri.Query);
+        Assert.NotNull(handler.RequestHeaders);
+        Assert.False(handler.RequestHeaders.Contains(headerName));
+        Assert.NotNull(handler.RequestContent);
+        var payload = JsonNode.Parse(Encoding.UTF8.GetString(handler.RequestContent));
+        Assert.NotNull(payload);
+        Assert.Equal("shared-title", payload["retained"]?["title"]?.GetValue<string>());
+        Assert.Null(payload["excluded"]?["title"]);
+    }
+
+    [Theory]
+    [InlineData("application/json", false)]
+    [InlineData("text/plain", true)]
+    [InlineData(null, false)]
+    public async Task ItDoesNotSendFilteredRawPayloadAsync(string? mediaType, bool enableDynamicPayload)
+    {
+        using var handler = new HttpMessageHandlerStub();
+        using var httpClient = new HttpClient(handler);
+        var operation = new RestApiOperation(
+            id: "createItem",
+            servers: [new RestApiServer("https://api.example.com/")],
+            path: "items",
+            method: HttpMethod.Post,
+            description: null,
+            parameters: [new RestApiParameter("payload", "string", isRequired: true, expand: false, RestApiParameterLocation.Query)],
+            responses: new Dictionary<string, RestApiExpectedResponse>(),
+            securityRequirements: [],
+            payload: mediaType is not null ? new RestApiPayload(mediaType, []) : null);
+        var plugin = OpenApiKernelPluginFactory.CreateFromOpenApi(
+            "testPlugin",
+            new RestApiSpecification(new RestApiInfo(), null, [operation]),
+            new OpenApiFunctionExecutionParameters
+            {
+                HttpClient = httpClient,
+                EnableDynamicPayload = enableDynamicPayload,
+                ParameterFilter = context => context.Parameter.Name == "payload" &&
+                    (mediaType is null || context.Parameter.Location == RestApiParameterLocation.Body) ? null : context.Parameter,
+                ServerUrlValidationOptions = new RestApiOperationServerUrlValidationOptions
+                {
+                    AllowedBaseUrls = [new Uri("https://api.example.com/")]
+                }
+            });
+
+        await new Kernel().InvokeAsync(plugin["createItem"], new KernelArguments { ["payload"] = "value" });
+
+        Assert.NotNull(handler.RequestUri);
+        Assert.Equal(mediaType is null ? string.Empty : "?payload=value", handler.RequestUri.Query);
+        Assert.Null(handler.RequestContent);
     }
 
     [Fact]
