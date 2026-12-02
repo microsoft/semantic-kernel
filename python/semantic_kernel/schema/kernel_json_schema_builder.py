@@ -3,7 +3,7 @@
 import sys
 import types
 from enum import Enum
-from typing import Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
 
 from semantic_kernel.const import PARSED_ANNOTATION_UNION_DELIMITER
 from semantic_kernel.exceptions.function_exceptions import FunctionInvalidParameterConfiguration
@@ -53,6 +53,10 @@ class KernelJsonSchemaBuilder:
         """
         if isinstance(parameter_type, str):
             return cls.build_from_type_name(parameter_type, description)
+        if get_origin(parameter_type) is Annotated:
+            # Annotated[T, ...] only attaches metadata, so the schema is the one of T. This is reached when the
+            # Annotated is nested, e.g. ``Annotated[int, "count"] | None`` or ``list[Annotated[int, "id"]]``.
+            return cls.build(get_args(parameter_type)[0], description, structured_output)
         if isinstance(parameter_type, KernelBaseModel):
             return cls.build_model_schema(parameter_type, description, structured_output)
         if isinstance(parameter_type, type) and issubclass(parameter_type, Enum):

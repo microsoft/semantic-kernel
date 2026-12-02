@@ -668,3 +668,17 @@ def test_build_model_with_literal_fields():
         },
         "required": ["level"],
     }
+
+
+@pytest.mark.parametrize(
+    "annotated_type, expected",
+    [
+        (Annotated[int, "count"], {"type": "integer"}),
+        (Annotated[int, "count"] | None, {"type": ["integer", "null"]}),
+        (Optional[Annotated[str, "city"]], {"type": ["string", "null"]}),
+        (list[Annotated[int, "id"]], {"type": "array", "items": {"type": "integer"}}),
+        (dict[str, Annotated[float, "score"]], {"type": "object", "additionalProperties": {"type": "number"}}),
+    ],
+)
+def test_build_unwraps_nested_annotated(annotated_type, expected):
+    assert KernelJsonSchemaBuilder.build(annotated_type) == expected

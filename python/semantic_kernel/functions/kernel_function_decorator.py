@@ -195,6 +195,9 @@ def _parse_parameter(name: str, param: Any, default: Any) -> dict[str, Any]:
             else:
                 ret["type_"] = args[0]["type_"]
                 ret["type_object"] = args[0].get("type_object", None)
+                # e.g. Annotated[int, "description"] | None: the description sits on the inner Annotated
+                if "description" not in ret and "description" in args[0]:
+                    ret["description"] = args[0]["description"]
         elif isclass(param):
             ret["type_"] = param.__name__
             ret["type_object"] = param
