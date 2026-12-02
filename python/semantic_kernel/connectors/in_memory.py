@@ -339,10 +339,13 @@ class _SafeFilterEvaluator:
         except TypeError:
             # Values that can't be ordered against each other don't match, as in the other connectors.
             return False
-        if isinstance(operator_node, ast.In):
-            return left in right
-        if isinstance(operator_node, ast.NotIn):
-            return left not in right
+        if isinstance(operator_node, (ast.In, ast.NotIn)):
+            if isinstance(right, (str, bytes)):
+                found = left in right
+            else:
+                # Same bool/number distinction as Eq, so `x in [0]` doesn't match False.
+                found = any(isinstance(item, bool) == isinstance(left, bool) and item == left for item in right)
+            return found == isinstance(operator_node, ast.In)
         if isinstance(operator_node, ast.Is):
             return left is right
         if isinstance(operator_node, ast.IsNot):

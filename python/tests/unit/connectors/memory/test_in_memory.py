@@ -531,6 +531,12 @@ async def test_large_sequence_repeat_filter_is_blocked(collection):
         ("lambda x: x.value < 0", {"value": "hello"}, False),
         ("lambda x: x.value == True", {"value": True}, True),
         ("lambda x: x.value == 1", {"value": 1.0}, True),
+        ("lambda x: x.value in [0]", {"value": False}, False),
+        ("lambda x: x.value in [1]", {"value": True}, False),
+        ("lambda x: x.value not in [0]", {"value": False}, True),
+        ("lambda x: x.value in [True]", {"value": True}, True),
+        ("lambda x: x.value in [1]", {"value": 1.0}, True),
+        ("lambda x: 'ell' in x.value", {"value": "hello"}, True),
     ],
 )
 def test_filter_comparisons_keep_bool_and_int_distinct(collection, filter_str, record, expected):
