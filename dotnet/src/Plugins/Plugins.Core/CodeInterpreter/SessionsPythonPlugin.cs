@@ -6,6 +6,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -155,7 +156,7 @@ public sealed partial class SessionsPythonPlugin
     /// <summary>
     /// Downloads a file from the `/mnt/data` directory of the current session.
     /// </summary>
-    /// <param name="remoteFileName">The name of the remote file to download, relative to `/mnt/data`.</param>
+    /// <param name="remoteFileName">The name of the remote file to download, relative to `/mnt/data`. Must not be rooted or contain `.` or `..` path segments.</param>
     /// <param name="localFilePath">The path to save the downloaded file to. If not provided won't save it in the disk.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The data of the downloaded file as byte array.</returns>
@@ -166,6 +167,8 @@ public sealed partial class SessionsPythonPlugin
         CancellationToken cancellationToken = default)
     {
         Verify.NotNullOrWhiteSpace(remoteFileName, nameof(remoteFileName));
+
+        ValidateRemoteFileName(remoteFileName);
 
         string? validatedLocalPath = null;
         if (!string.IsNullOrWhiteSpace(localFilePath))
@@ -186,7 +189,7 @@ public sealed partial class SessionsPythonPlugin
             try
             {
                 using var localFile = SecureFileSystem.OpenWrite(
-                    localFilePath!,
+                    validatedLocalPath,
                     this._settings.AllowedDownloadDirectories,
                     out _);
                 localFile.Write(fileContent, 0, fileContent.Length);
@@ -280,7 +283,7 @@ public sealed partial class SessionsPythonPlugin
     private async Task<HttpResponseMessage> SendAsync(HttpClient httpClient, HttpMethod method, string path, CancellationToken cancellationToken, HttpContent? httpContent = null)
     {
         // The query string is the same for all operations
-        var pathWithQueryString = $"{path}?identifier={this._settings.SessionId}&api-version={ApiVersion}";
+        var pathWithQueryString = $"{path}?identifier={Uri.EscapeDataString(this._settings.SessionId)}&api-version={ApiVersion}";
 
         var uri = new Uri(this._poolManagementEndpoint, pathWithQueryString);
 
@@ -349,16 +352,29 @@ public sealed partial class SessionsPythonPlugin
                 "Saving a download requires 'AllowedDownloadDirectories' to be configured.");
         }
 
-        var canonicalFilePath = PathUtilities.GetSafeFullPath(SecureFileSystem.NormalizePath(localFilePath));
+        var normalizedFilePath = SecureFileSystem.NormalizePath(localFilePath);
 
-        // Get the directory of the resolved target file path.
-        var targetDirectory = Path.GetDirectoryName(canonicalFilePath);
-        if (string.IsNullOrEmpty(targetDirectory))
+        string canonicalFilePath;
+        string canonicalTargetDir;
+        try
         {
-            targetDirectory = ".";
-        }
+            canonicalFilePath = PathUtilities.GetSafeFullPath(normalizedFilePath);
 
-        var canonicalTargetDir = PathUtilities.GetSafeFullPath(targetDirectory);
+            // Get the directory of the resolved target file path.
+            var targetDirectory = Path.GetDirectoryName(canonicalFilePath);
+            if (string.IsNullOrEmpty(targetDirectory))
+            {
+                targetDirectory = ".";
+            }
+
+            canonicalTargetDir = PathUtilities.GetSafeFullPath(targetDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SecurityException)
+        {
+            // Caller-path resolution failures must not disclose filesystem details.
+            throw new InvalidOperationException(
+                $"Access denied: '{localFilePath}' is not within allowed download directories.");
+        }
 
         foreach (var allowedDir in this._settings.AllowedDownloadDirectories)
         {

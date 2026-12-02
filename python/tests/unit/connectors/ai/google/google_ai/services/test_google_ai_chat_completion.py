@@ -357,12 +357,14 @@ async def test_google_ai_streaming_chat_completion_with_function_choice_behavior
     kernel: Kernel,
     chat_history: ChatHistory,
     mock_google_ai_streaming_chat_completion_response_with_tool_call,
+    mock_google_ai_streaming_chat_completion_response,
     decorated_native_function,
 ) -> None:
     """Test streaming chat completion of GoogleAIChatCompletion with function choice behavior"""
-    mock_google_ai_model_generate_content_stream.return_value = (
-        mock_google_ai_streaming_chat_completion_response_with_tool_call
-    )
+    mock_google_ai_model_generate_content_stream.side_effect = [
+        mock_google_ai_streaming_chat_completion_response_with_tool_call,
+        mock_google_ai_streaming_chat_completion_response,
+    ]
 
     settings = GoogleAIChatPromptExecutionSettings(
         function_choice_behavior=FunctionChoiceBehavior.Auto(),
@@ -381,7 +383,7 @@ async def test_google_ai_streaming_chat_completion_with_function_choice_behavior
     ):
         all_messages.extend(messages)
 
-    assert len(all_messages) == 2, f"Expected 2 messages, got {len(all_messages)}"
+    assert len(all_messages) == 3, f"Expected 3 messages, got {len(all_messages)}"
 
     # Validate the first message
     assert all_messages[0].role == "assistant", f"Unexpected role for first message: {all_messages[0].role}"
@@ -394,6 +396,12 @@ async def test_google_ai_streaming_chat_completion_with_function_choice_behavior
     assert all_messages[1].role == "tool", f"Unexpected role for second message: {all_messages[1].role}"
     assert all_messages[1].content == "", f"Unexpected content for second message: {all_messages[1].content}"
     assert all_messages[1].finish_reason is None
+
+    # The auto invoke limit is reached, so a final request without function calling streams the answer
+    assert mock_google_ai_model_generate_content_stream.call_count == 2
+    assert "tools" not in mock_google_ai_model_generate_content_stream.call_args.kwargs["config"]
+    assert all_messages[2].role == "assistant", f"Unexpected role for third message: {all_messages[2].role}"
+    assert all_messages[2].content == "Test content", f"Unexpected content for third message: {all_messages[2].content}"
 
 
 @patch.object(AsyncModels, "generate_content_stream", new_callable=AsyncMock)
