@@ -16,6 +16,7 @@ from qdrant_client.models import (
     Filter,
     Fusion,
     FusionQuery,
+    IsEmptyCondition,
     IsNullCondition,
     MatchAny,
     MatchValue,
@@ -368,6 +369,21 @@ class QdrantCollection(
     def _get_score_from_result(self, result: ScoredPoint) -> float:
         return result.score
 
+    def _is_array_field(self, key: str) -> bool:
+        """Return whether the model declares ``key`` as an array-valued field."""
+        for field in self.definition.fields:
+            if (field.storage_name or field.name) == key:
+                return (field.type_ or "").startswith(("list", "set", "tuple"))
+        return True
+
+    def _null_condition(self, key: str) -> IsNullCondition | IsEmptyCondition:
+        # IsEmpty also matches a missing field, which IsNull does not. Qdrant has no
+        # condition for a missing field alone, so only scalar fields can use it: for an
+        # array, IsEmpty would also treat ``[]`` as null.
+        if self._is_array_field(key):
+            return IsNullCondition(is_null=PayloadField(key=key))
+        return IsEmptyCondition(is_empty=PayloadField(key=key))
+
     @override
     def _lambda_parser(self, node: ast.AST) -> Any:
         # Qdrant filter translation: output a qdrant_client.models.Filter or FieldCondition tree
@@ -396,11 +412,11 @@ class QdrantCollection(
                         return Filter(must_not=[FieldCondition(key=left, match=MatchAny(any=right))])
                     case ast.Eq():
                         if right is None:
-                            return IsNullCondition(is_null=PayloadField(key=left))
+                            return self._null_condition(left)
                         return FieldCondition(key=left, match=MatchValue(value=right))
                     case ast.NotEq():
                         if right is None:
-                            return Filter(must_not=[IsNullCondition(is_null=PayloadField(key=left))])
+                            return Filter(must_not=[self._null_condition(left)])
                         return Filter(must_not=[FieldCondition(key=left, match=MatchValue(value=right))])
                     case ast.Gt():
                         return FieldCondition(key=left, range=Range(gt=right))
