@@ -285,10 +285,13 @@ class GoogleSearch(KernelBaseModel, TextSearch):
     def _parse_filter_lambda(self, filter_lambda: Callable | str) -> list[dict[str, str]]:
         """Parse a string lambda or string expression into a list of {field: value} dicts using AST."""
         expr = filter_lambda if isinstance(filter_lambda, str) else getsource(filter_lambda).strip()
-        tree = ast.parse(expr, mode="eval")
-        node = tree.body
+        # getsource returns the whole source line (often an assignment), so parse it as a statement
+        # and only visit the lambdas in it.
+        tree = ast.parse(expr)
+        lambdas: list[ast.AST] = [node for node in ast.walk(tree) if isinstance(node, ast.Lambda)]
         visitor = SearchLambdaVisitor(valid_parameters=QUERY_PARAMETERS)
-        visitor.visit(node)
+        for node in lambdas or [tree]:
+            visitor.visit(node)
         return visitor.filters
 
     def _build_query(self, query: str, options: SearchOptions) -> str:

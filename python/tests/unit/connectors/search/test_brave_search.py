@@ -276,6 +276,21 @@ def test_parse_filter_lambda_valid(brave_search, filter_lambda, expected):
     assert brave_search._parse_filter_lambda(filter_lambda) == expected
 
 
+def test_callable_filter_on_assignment_line(brave_search):
+    """Test that a lambda filter defined on an assignment line is applied, not dropped."""
+    options = SearchOptions(filter=lambda x: x.country == "US")
+
+    assert brave_search._build_request_parameters("test query", options)["country"] == "US"
+
+
+def test_callable_filter_ignores_comparisons_outside_the_lambda(brave_search):
+    """Test that only the lambda is parsed when its source line has other comparisons."""
+    region = "us"
+    options = SearchOptions(filter=lambda x: x.country == "US") if region == "us" else SearchOptions()
+
+    assert brave_search._parse_filter_lambda(options.filter) == [{"country": "US"}]
+
+
 @pytest.mark.parametrize(
     "filter_lambda,exception_type",
     [
