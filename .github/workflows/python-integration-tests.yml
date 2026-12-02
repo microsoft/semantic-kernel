@@ -435,12 +435,12 @@ jobs:
       # Label used to access the service container
       redis:
         # Docker Hub image
-        image: redis/redis-stack-server:latest
+        image: ${{ matrix.os == 'ubuntu-latest' && 'redis/redis-stack-server:latest' || '' }}
         ports:
           # Opens tcp port 6379 on the host and service container
           - 6379:6379
       weaviate:
-        image: cr.weaviate.io/semitechnologies/weaviate:1.26.6
+        image: ${{ matrix.os == 'ubuntu-latest' && 'cr.weaviate.io/semitechnologies/weaviate:1.33.3' || '' }}
         ports:
           - 8080:8080
           - 50051:50051
@@ -528,8 +528,10 @@ jobs:
         timeout-minutes: 5
         env: *integration-env
         shell: bash
+        # Redis tests require the service container, which is only available on Linux.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/memory
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" \
+            ${{ matrix.os != 'ubuntu-latest' && '-k "not redis"' || '' }} ./tests/integration/memory
       - name: Run Integration Tests - Cross Language
         id: run_tests_cross_language
         env: *integration-env
