@@ -247,7 +247,9 @@ class KernelJsonSchemaBuilder:
                     schema["enum"] = [*schema["enum"], None]
                 if description:
                     schema["description"] = description
-                if structured_output:
+                # An anyOf wrapper declares no properties of its own, so closing it would reject every object
+                # branch; the branches are already closed by the recursive build.
+                if structured_output and "anyOf" not in schema:
                     schema["additionalProperties"] = False
                 return schema
             schemas = [cls.build(arg, description, structured_output=structured_output) for arg in args]

@@ -699,3 +699,23 @@ def test_build_unwraps_nested_annotated(annotated_type, expected):
 )
 def test_build_optional_annotated_union(optional_type, expected):
     assert KernelJsonSchemaBuilder.build(optional_type) == expected
+
+
+def test_build_optional_annotated_union_structured_output_accepts_object_branch():
+    class Payload(KernelBaseModel):
+        count: int
+
+    schema = KernelJsonSchemaBuilder.build(Optional[Annotated[Payload | str, "payload"]], structured_output=True)
+
+    # the anyOf wrapper stays open; the object branch itself is closed
+    assert "additionalProperties" not in schema
+    object_branch = next(branch for branch in schema["anyOf"] if branch.get("type") == "object")
+    assert object_branch["additionalProperties"] is False
+    assert {"type": "null"} in schema["anyOf"]
+
+    jsonschema = pytest.importorskip("jsonschema")
+    validator = jsonschema.Draft202012Validator(schema)
+    assert validator.is_valid({"count": 1})
+    assert not validator.is_valid({"count": 1, "extra": 2})
+    assert validator.is_valid("text")
+    assert validator.is_valid(None)
