@@ -155,8 +155,11 @@ class GroupChatManager(KernelBaseModel, ABC):
     def _reset(self) -> None:
         """Reset the per-run state.
 
-        The orchestration calls this on its own copy of the manager at the start of every invocation.
-        A custom manager that keeps more per-run state can override it and call `super()._reset()`.
+        Every invocation of the orchestration runs on its own shallow copy of the manager and calls
+        this method on the copy before the run starts. The copy shares every other attribute with
+        the original manager (for example a chat completion service). A custom manager that keeps
+        mutable per-run state must override this method, call `super()._reset()` and assign new
+        objects (`self.notes = []`) instead of changing the shared ones in place (`self.notes.clear()`).
         """
         self.current_round = 0
 
@@ -502,7 +505,8 @@ class GroupChatOrchestration(OrchestrationBase[TIn, TOut]):
         """Register the group chat manager."""
         # Every invocation gets its own copy of the manager with fresh per-run state (round count,
         # round-robin position). Runs of the same orchestration, including runs that overlap,
-        # then never share or reset each other's state.
+        # then never share or reset each other's state. The copy is shallow on purpose: services
+        # and clients held by a custom manager stay shared, and `_reset()` renews the per-run state.
         manager = self._manager.model_copy()
         manager._reset()
 
