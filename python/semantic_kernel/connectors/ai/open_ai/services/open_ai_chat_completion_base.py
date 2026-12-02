@@ -132,10 +132,13 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
                     for i in range(settings.number_of_responses or 1)
                 ]
             else:
-                yield [
+                contents = [
                     self._create_streaming_chat_message_content(chunk, choice, chunk_metadata, function_invoke_attempt)
                     for choice in chunk.choices
                 ]
+                for content in contents:
+                    content.ai_model_id = settings.ai_model_id
+                yield contents
 
     @override
     def _verify_function_choice_settings(self, settings: "PromptExecutionSettings") -> None:

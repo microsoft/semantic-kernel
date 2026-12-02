@@ -485,6 +485,8 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
         start_idx = len(agent_chat_history)
 
         async for response_list in responses:
+            # Text streamed before this response list, which belongs to a tool call message if one is drained below.
+            text_before_response_list = len(response_builder)
             for response in response_list:
                 role = response.role
                 response.name = self.name
@@ -508,6 +510,11 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
             )
             # resets start_idx to the latest length of agent_chat_history.
             start_idx = len(agent_chat_history)
+            if new_messages:
+                # The text streamed before this response list is already part of the drained tool call message,
+                # so only the text streamed from this response list on belongs to the final response. A connector
+                # may not yield the tool results as a chunk, so this list can already hold the first answer chunk.
+                del response_builder[:text_before_response_list]
 
             if on_intermediate_message:
                 for message in new_messages:
