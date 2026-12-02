@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from semantic_kernel.agents.strategies import KernelFunctionTerminationStrategy
 from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
@@ -68,7 +70,8 @@ async def test_should_agent_terminate_with_none_result():
     mock_function.invoke.assert_awaited_once()
 
 
-async def test_should_agent_terminate_custom_arguments():
+@pytest.mark.parametrize("use_settings_key", [False, True], ids=["constructor", "settings-key"])
+async def test_should_agent_terminate_custom_arguments(use_settings_key):
     agent = MockAgent(id="test-agent-id")
     history = [MagicMock(spec=ChatMessageContent)]
 
@@ -77,7 +80,10 @@ async def test_should_agent_terminate_custom_arguments():
     mock_kernel = MagicMock(spec=Kernel)
 
     settings = PromptExecutionSettings(service_id="routing")
-    custom_args = KernelArguments(settings=settings, routing="template value")
+    constructor_settings = PromptExecutionSettings(service_id="fallback") if use_settings_key else settings
+    custom_args = KernelArguments(settings=constructor_settings, routing="template value")
+    if use_settings_key:
+        custom_args["settings"] = {"routing": settings}
 
     strategy = KernelFunctionTerminationStrategy(
         agents=[agent],
@@ -93,6 +99,7 @@ async def test_should_agent_terminate_custom_arguments():
     invoked_args = mock_function.invoke.await_args.kwargs["arguments"]
     assert invoked_args.execution_settings == {"routing": settings}
     assert invoked_args["routing"] == "template value"
+    assert "settings" not in invoked_args
 
 
 async def test_should_agent_terminate_result_parser_awaitable():

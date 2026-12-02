@@ -65,6 +65,9 @@ class KernelFunctionSelectionStrategy(SelectionStrategy):
                 history = reduced_history.messages
 
         original_arguments = self.arguments or KernelArguments()
+        if "settings" in original_arguments:
+            # A settings key in the mapping takes precedence over constructor settings.
+            original_arguments = KernelArguments(**original_arguments)
 
         messages = [message.to_dict(role_key="role", content_key="content") for message in history]
 

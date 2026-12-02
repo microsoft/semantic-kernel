@@ -22,14 +22,18 @@ def agents():
     return [MockAgent(id=f"agent-{i}", name=f"Agent_{i}") for i in range(3)]
 
 
-async def test_kernel_function_selection_next_success(agents):
+@pytest.mark.parametrize("use_settings_key", [False, True], ids=["constructor", "settings-key"])
+async def test_kernel_function_selection_next_success(agents, use_settings_key):
     history = [MagicMock(spec=ChatMessageContent)]
     mock_function = AsyncMock(spec=KernelFunction)
     mock_function.invoke.return_value = MagicMock(value="Agent_1")
     mock_kernel = MagicMock(spec=Kernel)
 
     settings = PromptExecutionSettings(service_id="routing")
-    custom_args = KernelArguments(settings=settings, routing="template value")
+    constructor_settings = PromptExecutionSettings(service_id="fallback") if use_settings_key else settings
+    custom_args = KernelArguments(settings=constructor_settings, routing="template value")
+    if use_settings_key:
+        custom_args["settings"] = {"routing": settings}
     strategy = KernelFunctionSelectionStrategy(
         function=mock_function, kernel=mock_kernel, arguments=custom_args, result_parser=lambda result: result.value
     )
@@ -40,6 +44,7 @@ async def test_kernel_function_selection_next_success(agents):
     invoked_args = mock_function.invoke.await_args.kwargs["arguments"]
     assert invoked_args.execution_settings == {"routing": settings}
     assert invoked_args["routing"] == "template value"
+    assert "settings" not in invoked_args
 
 
 async def test_kernel_function_selection_next_agent_not_found(agents):
