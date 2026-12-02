@@ -25,21 +25,33 @@ internal static partial class RestApiOperationExtensions
     /// the parameters 'sender.email' and 'receiver.mail' will be correctly resolved from arguments with the same names.
     /// </param>
     /// <param name="parameterFilter">Filter which can be used to eliminate or modify RestApiParameters.</param>
+    /// <param name="exclusions">Original request members removed by the filter.</param>
     /// <returns>The list of parameters.</returns>
     public static IReadOnlyList<RestApiParameter> GetParameters(
         this RestApiOperation operation,
         bool addPayloadParamsFromMetadata = true,
         bool enablePayloadNamespacing = false,
-        RestApiParameterFilter? parameterFilter = null)
+        RestApiParameterFilter? parameterFilter = null,
+        RestApiParameterExclusions? exclusions = null)
     {
-        var parameters = new List<RestApiParameter>(parameterFilter is null ?
-        operation.Parameters :
-            operation.Parameters.Select(p => parameterFilter(new(operation, p))).Where(p => p != null).Cast<RestApiParameter>().ToList());
+        var parameters = new List<RestApiParameter>();
+        foreach (var parameter in operation.Parameters)
+        {
+            var filtered = parameterFilter is null ? parameter : parameterFilter(new(operation, parameter));
+            if (filtered is not null)
+            {
+                parameters.Add(filtered);
+            }
+            else
+            {
+                exclusions?.Parameters.Add(parameter);
+            }
+        }
 
         // Add payload parameters
         if (operation.Payload is not null)
         {
-            parameters.AddRange(GetPayloadParameters(operation, addPayloadParamsFromMetadata, enablePayloadNamespacing, parameterFilter));
+            parameters.AddRange(GetPayloadParameters(operation, addPayloadParamsFromMetadata, enablePayloadNamespacing, parameterFilter, exclusions));
         }
 
         foreach (var parameter in parameters)
@@ -99,8 +111,9 @@ internal static partial class RestApiOperationExtensions
     /// If false or not specified, the 'payload' and 'content-type' parameters are added instead.</param>
     /// <param name="enableNamespacing">Flag indicating whether to namespace payload parameter names.</param>
     /// <param name="parameterFilter">Filter which can be used to eliminate or modify RestApiParameters.</param>
+    /// <param name="exclusions">Original request members removed by the filter.</param>
     /// <returns>A list of <see cref="RestApiParameter"/> representing the payload parameters.</returns>
-    private static List<RestApiParameter> GetPayloadParameters(RestApiOperation operation, bool useParametersFromMetadata, bool enableNamespacing, RestApiParameterFilter? parameterFilter)
+    private static List<RestApiParameter> GetPayloadParameters(RestApiOperation operation, bool useParametersFromMetadata, bool enableNamespacing, RestApiParameterFilter? parameterFilter, RestApiParameterExclusions? exclusions)
     {
         if (useParametersFromMetadata)
         {
@@ -113,26 +126,40 @@ internal static partial class RestApiOperationExtensions
             // So, returning artificial 'payload' parameter instead.
             if (operation.Payload.MediaType == MediaTypeTextPlain)
             {
-                return [CreatePayloadArtificialParameter(operation)];
+                return GetArtificialPayloadParameters(includeContentType: false);
             }
 
-            return GetParametersFromPayloadMetadata(operation, operation.Payload, operation.Payload.Properties, enableNamespacing, parameterFilter);
+            return GetParametersFromPayloadMetadata(operation, operation.Payload, operation.Payload.Properties, enableNamespacing, parameterFilter, exclusions);
         }
 
-        // Adding artificial 'payload' and 'content-type' in case parameters from payload metadata are not required.
-        if (parameterFilter is not null)
+        return GetArtificialPayloadParameters(includeContentType: true);
+
+        List<RestApiParameter> GetArtificialPayloadParameters(bool includeContentType)
         {
-            return new RestApiParameter[]
+            var parameters = new List<RestApiParameter>();
+            if (!TryAddParameter(CreatePayloadArtificialParameter(operation)) && exclusions is not null)
             {
-                CreatePayloadArtificialParameter(operation),
-                CreateContentTypeArtificialParameter(operation)
-            }.Where(p => parameterFilter(new(operation, p)) is not null).ToList();
+                exclusions.Payload = true;
+            }
+
+            if (includeContentType && !TryAddParameter(CreateContentTypeArtificialParameter(operation)) && exclusions is not null)
+            {
+                exclusions.ContentType = true;
+            }
+
+            return parameters;
+
+            bool TryAddParameter(RestApiParameter parameter)
+            {
+                if (parameterFilter is not null && parameterFilter(new(operation, parameter)) is null)
+                {
+                    return false;
+                }
+
+                parameters.Add(parameter);
+                return true;
+            }
         }
-        return
-        [
-            CreatePayloadArtificialParameter(operation),
-            CreateContentTypeArtificialParameter(operation)
-        ];
     }
 
     /// <summary>
@@ -180,9 +207,10 @@ internal static partial class RestApiOperationExtensions
     /// Namespaces are created by prefixing property names with their root property names.
     /// </param>
     /// <param name="parameterFilter">Filter which can be used to eliminate or modify RestApiParameters.</param>
+    /// <param name="exclusions">Original request members removed by the filter.</param>
     /// <param name="rootPropertyName">The root property name.</param>
     /// <returns>The list of payload parameters.</returns>
-    private static List<RestApiParameter> GetParametersFromPayloadMetadata(RestApiOperation operation, object parent, IList<RestApiPayloadProperty> properties, bool enableNamespacing = false, RestApiParameterFilter? parameterFilter = null, string? rootPropertyName = null)
+    private static List<RestApiParameter> GetParametersFromPayloadMetadata(RestApiOperation operation, object parent, IList<RestApiPayloadProperty> properties, bool enableNamespacing, RestApiParameterFilter? parameterFilter, RestApiParameterExclusions? exclusions, string? rootPropertyName = null)
     {
         var parameters = new List<RestApiParameter>();
 
@@ -217,9 +245,13 @@ internal static partial class RestApiOperationExtensions
                 {
                     parameters.Add(parameter);
                 }
+                else
+                {
+                    exclusions?.PayloadProperties.Add(property);
+                }
             }
 
-            parameters.AddRange(GetParametersFromPayloadMetadata(operation, property, property.Properties, enableNamespacing, parameterFilter, parameterName));
+            parameters.AddRange(GetParametersFromPayloadMetadata(operation, property, property.Properties, enableNamespacing, parameterFilter, exclusions, parameterName));
         }
 
         return parameters;
