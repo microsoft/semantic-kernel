@@ -904,4 +904,54 @@ async def test_azure_ai_inference_streaming_tool_calls_without_index_are_tracked
         assert [(fc.id, fc.index, fc.arguments) for fc in function_calls] == [(call_id, 0, f'{{"city": "{city}"}}')]
 
 
+@pytest.mark.parametrize(
+    "azure_ai_inference_service",
+    [AzureAIInferenceChatCompletion.__name__],
+    indirect=True,
+)
+@patch.object(ChatCompletionsClient, "complete", new_callable=AsyncMock)
+async def test_azure_ai_inference_streaming_tool_call_delta_without_id_or_index_follows_last_indexed_call(
+    mock_complete,
+    azure_ai_inference_service,
+    model_id,
+    chat_history: ChatHistory,
+) -> None:
+    """Test that a delta with only an index makes that call the most recent one for later deltas without either."""
+
+    def _update(tool_calls: list[dict]) -> StreamingChatCompletionsUpdate:
+        return StreamingChatCompletionsUpdate({
+            "id": "test_id",
+            "created": 0,
+            "model": model_id,
+            "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": tool_calls}}],
+        })
+
+    stream = MagicMock()
+    stream.__aiter__.return_value = [
+        _update([
+            {"id": "call_1", "function": {"name": "Weather-get_weather", "arguments": '{"city": '}},
+            {"id": "call_2", "function": {"name": "Time-get_time", "arguments": '{"zone": "Tokyo"}'}},
+        ]),
+        _update([{"index": 0, "function": {"arguments": '"Pa'}}]),
+        _update([{"function": {"arguments": 'ris"}'}}]),
+    ]
+    mock_complete.return_value = stream
+    chat_history.add_user_message("What is the weather in Paris and the time in Tokyo?")
+
+    messages = [
+        message
+        async for chunk in azure_ai_inference_service.get_streaming_chat_message_contents(
+            chat_history, AzureAIInferenceChatPromptExecutionSettings()
+        )
+        for message in chunk
+    ]
+
+    full_message = messages[0] + messages[1] + messages[2]
+    function_calls = [item for item in full_message.items if isinstance(item, FunctionCallContent)]
+    assert [(fc.id, fc.index, fc.arguments) for fc in function_calls] == [
+        ("call_1", 0, '{"city": "Paris"}'),
+        ("call_2", 1, '{"zone": "Tokyo"}'),
+    ]
+
+
 # endregion streaming chat completion

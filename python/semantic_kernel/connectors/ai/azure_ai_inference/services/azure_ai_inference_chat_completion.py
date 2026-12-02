@@ -187,7 +187,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
 
         # Keeps the index of each tool call by its ID for the whole stream, per choice, so later deltas for the
         # same call get the same index even when the service leaves the index out.
-        tool_call_indexes: dict[int, dict[str, int]] = {}
+        tool_call_indexes: dict[int, dict[str | int, int]] = {}
         async for chunk in response:
             if len(chunk.choices) == 0:
                 continue
@@ -335,7 +335,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
         choice: StreamingChatChoiceUpdate,
         metadata: dict[str, Any],
         function_invoke_attempt: int,
-        tool_call_indexes: dict[str, int] | None = None,
+        tool_call_indexes: dict[str | int, int] | None = None,
     ) -> StreamingChatMessageContent:
         """Create a streaming chat message content object.
 
@@ -345,7 +345,8 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             metadata: The metadata from the response.
             function_invoke_attempt: The function invoke attempt.
             tool_call_indexes: The index of each tool call seen so far in the stream for this choice,
-                by tool call ID, with the most recent call last. Updated in place.
+                by tool call ID (or by index for a call seen without an ID), with the most recent call last.
+                Updated in place.
 
         Returns:
             A streaming chat message content object.
@@ -376,10 +377,13 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                         index = next(reversed(tool_call_indexes.values()))
                     elif index is None:
                         index = idx
-                    if tool_call.id:
-                        # Move the call to the end so the most recent call is always last.
-                        tool_call_indexes.pop(tool_call.id, None)
-                        tool_call_indexes[tool_call.id] = index
+                    # Move the call to the end so the most recent call is always last. A delta with only an
+                    # index is matched to the call that has that index.
+                    key: str | int = tool_call.id or next(
+                        (k for k, v in tool_call_indexes.items() if v == index), index
+                    )
+                    tool_call_indexes.pop(key, None)
+                    tool_call_indexes[key] = index
                     items.append(
                         FunctionCallContent(
                             id=tool_call.id,
