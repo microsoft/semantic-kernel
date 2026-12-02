@@ -682,3 +682,20 @@ def test_build_model_with_literal_fields():
 )
 def test_build_unwraps_nested_annotated(annotated_type, expected):
     assert KernelJsonSchemaBuilder.build(annotated_type) == expected
+
+
+@pytest.mark.parametrize(
+    "optional_type, expected",
+    [
+        (
+            Optional[Annotated[int | str, "value"]],
+            {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "null"}]},
+        ),
+        (
+            list[Optional[Annotated[int | str, "value"]]],
+            {"type": "array", "items": {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "null"}]}},
+        ),
+    ],
+)
+def test_build_optional_annotated_union(optional_type, expected):
+    assert KernelJsonSchemaBuilder.build(optional_type) == expected

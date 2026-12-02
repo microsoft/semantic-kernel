@@ -234,8 +234,15 @@ class KernelJsonSchemaBuilder:
             if len(args) == 2 and type(None) in args:
                 non_none_type = args[0] if args[1] is type(None) else args[1]
                 schema = cls.build(non_none_type, structured_output=structured_output)
-                schema_types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
-                schema["type"] = schema_types if "null" in schema_types else [*schema_types, "null"]
+                if "type" in schema:
+                    schema_types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+                    schema["type"] = schema_types if "null" in schema_types else [*schema_types, "null"]
+                elif "anyOf" in schema:
+                    # e.g. Optional[Annotated[int | str, "value"]], where the inner union builds an anyOf
+                    if {"type": "null"} not in schema["anyOf"]:
+                        schema["anyOf"] = [*schema["anyOf"], {"type": "null"}]
+                else:
+                    schema = {"anyOf": [schema, {"type": "null"}]}
                 if "enum" in schema and None not in schema["enum"]:
                     schema["enum"] = [*schema["enum"], None]
                 if description:
