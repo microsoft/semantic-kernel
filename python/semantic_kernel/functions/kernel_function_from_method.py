@@ -141,6 +141,13 @@ class KernelFunctionFromMethod(KernelFunction):
             raise FunctionExecutionException(f"Expected a list for {param_type}, but got {type(value)}")
         else:
             try:
+                # Keep custom instances intact while retaining built-in constructor coercion.
+                if (
+                    isinstance(param_type, type)
+                    and param_type.__module__ != "builtins"
+                    and isinstance(value, param_type)
+                ):
+                    return value
                 if isinstance(value, dict) and hasattr(param_type, "__init__"):
                     return param_type(**value)
                 return param_type(value)
@@ -169,8 +176,10 @@ class KernelFunctionFromMethod(KernelFunction):
                 continue
             if param.name in context.arguments:
                 value: Any = context.arguments[param.name]
+                accepts_none = param.is_nullable or (not param.is_required and param.default_value is None)
                 if (
-                    param.type_
+                    not (value is None and accepts_none)
+                    and param.type_
                     and "," not in param.type_
                     and param.type_object
                     and param.type_object is not inspect._empty

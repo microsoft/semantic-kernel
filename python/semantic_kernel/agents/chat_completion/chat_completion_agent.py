@@ -89,7 +89,10 @@ class ChatHistoryAgentThread(AgentThread):
             or "thread_id" not in new_message.metadata
             or new_message.metadata["thread_id"] != self._id
         ):
-            self._chat_history.add_message(new_message)
+            if isinstance(self._chat_history, ChatHistoryReducer) and self._chat_history.auto_reduce:
+                await self._chat_history.add_message_async(new_message)
+            else:
+                self._chat_history.add_message(new_message)
 
     async def get_messages(self) -> AsyncIterable[ChatMessageContent]:
         """Retrieve the current chat history.
@@ -295,13 +298,22 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
         Returns:
             An AgentResponseItem of type ChatMessageContent.
         """
+        merged_args = self._merge_arguments(arguments)
+        initial_history = (
+            merged_args.get("chat_history")
+            if merged_args and isinstance(merged_args.get("chat_history"), ChatHistory)
+            else None
+        )
         thread = await self._ensure_thread_exists_with_messages(
             messages=messages,
             thread=thread,
-            construct_thread=lambda: ChatHistoryAgentThread(),
+            construct_thread=lambda: ChatHistoryAgentThread(chat_history=initial_history),
             expected_type=ChatHistoryAgentThread,
         )
         assert thread.id is not None  # nosec
+
+        if isinstance(thread, ChatHistoryAgentThread) and isinstance(thread._chat_history, ChatHistoryReducer):
+            await thread.reduce()
 
         chat_history = ChatHistory()
         async for message in thread.get_messages():
@@ -349,13 +361,22 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
         Returns:
             An async iterable of AgentResponseItem of type ChatMessageContent.
         """
+        merged_args = self._merge_arguments(arguments)
+        initial_history = (
+            merged_args.get("chat_history")
+            if merged_args and isinstance(merged_args.get("chat_history"), ChatHistory)
+            else None
+        )
         thread = await self._ensure_thread_exists_with_messages(
             messages=messages,
             thread=thread,
-            construct_thread=lambda: ChatHistoryAgentThread(),
+            construct_thread=lambda: ChatHistoryAgentThread(chat_history=initial_history),
             expected_type=ChatHistoryAgentThread,
         )
         assert thread.id is not None  # nosec
+
+        if isinstance(thread, ChatHistoryAgentThread) and isinstance(thread._chat_history, ChatHistoryReducer):
+            await thread.reduce()
 
         chat_history = ChatHistory()
         async for message in thread.get_messages():
@@ -398,13 +419,22 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
         Returns:
             An async generator of AgentResponseItem of type StreamingChatMessageContent.
         """
+        merged_args = self._merge_arguments(arguments)
+        initial_history = (
+            merged_args.get("chat_history")
+            if merged_args and isinstance(merged_args.get("chat_history"), ChatHistory)
+            else None
+        )
         thread = await self._ensure_thread_exists_with_messages(
             messages=messages,
             thread=thread,
-            construct_thread=lambda: ChatHistoryAgentThread(),
+            construct_thread=lambda: ChatHistoryAgentThread(chat_history=initial_history),
             expected_type=ChatHistoryAgentThread,
         )
         assert thread.id is not None  # nosec
+
+        if isinstance(thread, ChatHistoryAgentThread) and isinstance(thread._chat_history, ChatHistoryReducer):
+            await thread.reduce()
 
         chat_history = ChatHistory()
         async for message in thread.get_messages():
@@ -455,6 +485,8 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
         start_idx = len(agent_chat_history)
 
         async for response_list in responses:
+            # Text streamed before this response list, which belongs to a tool call message if one is drained below.
+            text_before_response_list = len(response_builder)
             for response in response_list:
                 role = response.role
                 response.name = self.name
@@ -478,6 +510,11 @@ class ChatCompletionAgent(DeclarativeSpecMixin, Agent):
             )
             # resets start_idx to the latest length of agent_chat_history.
             start_idx = len(agent_chat_history)
+            if new_messages:
+                # The text streamed before this response list is already part of the drained tool call message,
+                # so only the text streamed from this response list on belongs to the final response. A connector
+                # may not yield the tool results as a chunk, so this list can already hold the first answer chunk.
+                del response_builder[:text_before_response_list]
 
             if on_intermediate_message:
                 for message in new_messages:

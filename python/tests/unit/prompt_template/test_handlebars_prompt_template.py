@@ -140,6 +140,7 @@ async def test_it_renders_kernel_functions_arg_from_arguments(kernel: Kernel, de
         ("range", "0 5 2", "[0, 2, 4]"),
         ("range", "0 5 1 1", "[]"),
         ("range", "'a' 5", "[0, 1, 2, 3, 4]"),
+        ("range", "'a' 'b' 5", "[0, 1, 2, 3, 4]"),
         ("concat", "'test1' 'test2' 'test3'", "test1test2test3"),
         ("or", "true false", "true"),
         ("add", "1 2", "3.0"),
@@ -479,3 +480,37 @@ async def test_safe_types_are_allowed():
 
     assert "42" in result
     assert "true" in result
+
+
+async def test_helpers_chat_history_messages_uses_argument(kernel: Kernel):
+    template = """{{messages history}}"""
+    target = create_handlebars_prompt_template(template, allow_dangerously_set_content=True)
+    chat_history = ChatHistory()
+    chat_history.add_user_message("User message")
+    rendered = await target.render(kernel, KernelArguments(history=chat_history))
+    assert (
+        rendered.strip() == """<chat_history><message role="user"><text>User message</text></message></chat_history>"""
+    )
+
+
+async def test_helpers_chat_history_messages_prefers_argument_over_chat_history_variable(kernel: Kernel):
+    template = """{{messages other}}"""
+    target = create_handlebars_prompt_template(template, allow_dangerously_set_content=True)
+    wrong = ChatHistory()
+    wrong.add_user_message("WRONG")
+    right = ChatHistory()
+    right.add_user_message("RIGHT")
+    rendered = await target.render(kernel, KernelArguments(chat_history=wrong, other=right))
+    assert "RIGHT" in rendered
+    assert "WRONG" not in rendered
+
+
+async def test_helpers_chat_history_messages_without_argument_uses_chat_history_variable(kernel: Kernel):
+    template = """{{messages}}"""
+    target = create_handlebars_prompt_template(template, allow_dangerously_set_content=True)
+    chat_history = ChatHistory()
+    chat_history.add_user_message("User message")
+    rendered = await target.render(kernel, KernelArguments(chat_history=chat_history))
+    assert (
+        rendered.strip() == """<chat_history><message role="user"><text>User message</text></message></chat_history>"""
+    )
