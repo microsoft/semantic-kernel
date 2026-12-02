@@ -7,8 +7,10 @@ import pytest
 from semantic_kernel.agents.strategies.selection.kernel_function_selection_strategy import (
     KernelFunctionSelectionStrategy,
 )
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.exceptions.agent_exceptions import AgentExecutionException
+from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
 from semantic_kernel.kernel import Kernel
 from tests.unit.agents.test_agent import MockAgent
@@ -26,14 +28,18 @@ async def test_kernel_function_selection_next_success(agents):
     mock_function.invoke.return_value = MagicMock(value="Agent_1")
     mock_kernel = MagicMock(spec=Kernel)
 
+    settings = PromptExecutionSettings(service_id="routing")
+    custom_args = KernelArguments(settings=settings, routing="template value")
     strategy = KernelFunctionSelectionStrategy(
-        function=mock_function, kernel=mock_kernel, result_parser=lambda result: result.value
+        function=mock_function, kernel=mock_kernel, arguments=custom_args, result_parser=lambda result: result.value
     )
 
     selected_agent = await strategy.next(agents, history)
 
     assert selected_agent.name == "Agent_1"
-    mock_function.invoke.assert_awaited_once()
+    invoked_args = mock_function.invoke.await_args.kwargs["arguments"]
+    assert invoked_args.execution_settings == {"routing": settings}
+    assert invoked_args["routing"] == "template value"
 
 
 async def test_kernel_function_selection_next_agent_not_found(agents):
