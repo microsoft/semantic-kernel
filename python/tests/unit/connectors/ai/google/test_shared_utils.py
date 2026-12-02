@@ -48,6 +48,9 @@ def test_developer_message_is_system_instruction():
     assert filter_system_message(chat_history) == "Developer message"
 
     chat_history.add_system_message("System message")
+    assert filter_system_message(chat_history) == "Developer message\n\nSystem message"
+
+    chat_history.add_message(ChatMessageContent(role=AuthorRole.DEVELOPER, content="Second developer message"))
     with pytest.raises(ServiceInvalidRequestError):
         filter_system_message(chat_history)
 
