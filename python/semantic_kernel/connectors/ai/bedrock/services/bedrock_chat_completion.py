@@ -31,8 +31,10 @@ from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoic
 from semantic_kernel.contents.chat_message_content import CMC_ITEM_TYPES, ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.contents.image_content import ImageContent
+from semantic_kernel.contents.reasoning_content import ReasoningContent
 from semantic_kernel.contents.streaming_chat_message_content import STREAMING_CMC_ITEM_TYPES as STREAMING_ITEM_TYPES
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
+from semantic_kernel.contents.streaming_reasoning_content import StreamingReasoningContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
@@ -254,8 +256,17 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
                     )
                 )
             elif "reasoningContent" in content:
-                # Reasoning blocks (sent by newer Claude models when they think) are not surfaced yet.
-                continue
+                # Keep the signature (or the redacted content) so the block can go back to the model unchanged.
+                reasoning = content["reasoningContent"]
+                reasoning_text = reasoning.get("reasoningText", {})
+                metadata = (
+                    {"redactedContent": reasoning["redactedContent"]}
+                    if "redactedContent" in reasoning
+                    else {"signature": reasoning_text.get("signature")}
+                )
+                items.append(
+                    ReasoningContent(text=reasoning_text.get("text"), metadata=metadata, inner_content=content)
+                )
             else:
                 raise ServiceInvalidResponseError(f"Unsupported content type in the response: {content}")
 
@@ -357,7 +368,18 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
                     index=event["contentBlockDelta"]["contentBlockIndex"],
                 )
             )
-        # Other deltas (e.g. reasoningContent from newer Claude models) are not surfaced yet.
+        elif "reasoningContent" in event["contentBlockDelta"]["delta"]:
+            # A reasoning block streams as text deltas and then a signature delta, or as one redactedContent delta.
+            reasoning = event["contentBlockDelta"]["delta"]["reasoningContent"]
+            items.append(
+                StreamingReasoningContent(
+                    choice_index=0,
+                    text=reasoning.get("text"),
+                    metadata={key: value for key, value in reasoning.items() if key != "text"},
+                    inner_content=event,
+                )
+            )
+        # Other deltas (e.g. citation) are not surfaced yet.
 
         return StreamingChatMessageContent(
             ai_model_id=self.ai_model_id,

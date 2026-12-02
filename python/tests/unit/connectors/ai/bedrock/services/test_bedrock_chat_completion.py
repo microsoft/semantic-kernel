@@ -11,6 +11,7 @@ from semantic_kernel.connectors.ai.bedrock.bedrock_prompt_execution_settings imp
 from semantic_kernel.connectors.ai.bedrock.services.bedrock_chat_completion import BedrockChatCompletion
 from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_model_provider import BedrockModelProvider
 from semantic_kernel.connectors.ai.completion_usage import CompletionUsage
+from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
 from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
@@ -18,6 +19,8 @@ from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
 from semantic_kernel.exceptions.service_exceptions import ServiceInitializationError, ServiceInvalidResponseError
+from semantic_kernel.functions.kernel_function_decorator import kernel_function
+from semantic_kernel.kernel import Kernel
 from tests.unit.connectors.ai.bedrock.conftest import MockBedrockClient, MockBedrockRuntimeClient
 
 # region init
@@ -368,64 +371,94 @@ async def test_bedrock_streaming_chat_completion_invalid_event(
                 pass
 
 
-async def test_bedrock_chat_completion_skips_reasoning_content(chat_history: ChatHistory) -> None:
-    """Test that reasoning content blocks in the response are skipped."""
-    response = {
-        "output": {
-            "message": {
-                "role": "assistant",
-                "content": [
-                    {"reasoningContent": {"reasoningText": {"text": "", "signature": "sig"}}},
-                    {"text": "Hi!"},
-                ],
-            }
-        },
-        "stopReason": "end_turn",
-        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
-    }
-    with patch.object(MockBedrockRuntimeClient, "converse", return_value=response):
+async def test_bedrock_chat_completion_sends_reasoning_back_with_tool_result(kernel: Kernel) -> None:
+    """Test that reasoning blocks before a tool call go back unchanged in the next auto-invoke request."""
+    assistant_content = [
+        {"reasoningContent": {"reasoningText": {"text": "Check the weather first.", "signature": "sig"}}},
+        {"reasoningContent": {"redactedContent": b"redacted"}},
+        {"toolUse": {"toolUseId": "call_1", "name": "weather-get", "input": {"city": "Paris"}}},
+    ]
+    usage = {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}
+    responses = [
+        {"output": {"message": {"content": assistant_content}}, "stopReason": "tool_use", "usage": usage},
+        {"output": {"message": {"content": [{"text": "Sunny."}]}}, "stopReason": "end_turn", "usage": usage},
+    ]
+    kernel.add_function("weather", kernel_function(lambda city: "Sunny", name="get"))
+    chat_history = ChatHistory()
+    chat_history.add_user_message("Weather in Paris?")
+    settings = BedrockChatPromptExecutionSettings(function_choice_behavior=FunctionChoiceBehavior.Auto())
+
+    with patch.object(MockBedrockRuntimeClient, "converse", side_effect=responses) as mock_converse:
         bedrock_chat_completion = BedrockChatCompletion(
             model_id="us.anthropic.claude-opus-5-5",
             runtime_client=MockBedrockRuntimeClient(),
             client=MockBedrockClient(),
         )
-
         result = await bedrock_chat_completion.get_chat_message_content(
-            chat_history=chat_history, settings=BedrockChatPromptExecutionSettings()
+            chat_history=chat_history, settings=settings, kernel=kernel
         )
 
-        assert len(result.items) == 1
-        assert isinstance(result.items[0], TextContent)
-        assert result.content == "Hi!"
+    assert result.content == "Sunny."
+    assert mock_converse.call_args_list[1].kwargs["messages"][1] == {"role": "assistant", "content": assistant_content}
 
 
-async def test_bedrock_streaming_chat_completion_skips_reasoning_delta(chat_history: ChatHistory) -> None:
-    """Test that reasoning content deltas in the stream are skipped."""
-    events = [
+@pytest.mark.parametrize(
+    "reasoning_deltas,reasoning_block",
+    [
+        pytest.param(
+            [{"text": "Check the "}, {"text": "weather first."}, {"signature": "sig"}],
+            {"reasoningText": {"text": "Check the weather first.", "signature": "sig"}},
+            id="text_and_signature",
+        ),
+        pytest.param([{"redactedContent": b"redacted"}], {"redactedContent": b"redacted"}, id="redacted"),
+    ],
+)
+async def test_bedrock_streaming_chat_completion_sends_reasoning_back_with_tool_result(
+    kernel: Kernel, reasoning_deltas: list[dict], reasoning_block: dict
+) -> None:
+    """Test that a streamed reasoning block before a tool call goes back unchanged in the next auto-invoke request."""
+    tool_use_start = {"toolUse": {"toolUseId": "call_1", "name": "weather-get"}}
+    first_turn = [
         {"messageStart": {"role": "assistant"}},
-        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"reasoningContent": {"text": ""}}}},
-        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"reasoningContent": {"signature": "sig"}}}},
+        *({"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"reasoningContent": d}}} for d in reasoning_deltas),
         {"contentBlockStop": {"contentBlockIndex": 0}},
-        {"contentBlockDelta": {"contentBlockIndex": 1, "delta": {"text": "Hi!"}}},
+        {"contentBlockStart": {"contentBlockIndex": 1, "start": tool_use_start}},
+        {"contentBlockDelta": {"contentBlockIndex": 1, "delta": {"toolUse": {"input": '{"city": "Paris"}'}}}},
         {"contentBlockStop": {"contentBlockIndex": 1}},
+        {"messageStop": {"stopReason": "tool_use"}},
+    ]
+    second_turn = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Sunny."}}},
         {"messageStop": {"stopReason": "end_turn"}},
     ]
-    with patch.object(MockBedrockRuntimeClient, "converse_stream", return_value={"stream": iter(events)}):
+    kernel.add_function("weather", kernel_function(lambda city: "Sunny", name="get"))
+    chat_history = ChatHistory()
+    chat_history.add_user_message("Weather in Paris?")
+    settings = BedrockChatPromptExecutionSettings(function_choice_behavior=FunctionChoiceBehavior.Auto())
+
+    with patch.object(
+        MockBedrockRuntimeClient,
+        "converse_stream",
+        side_effect=[{"stream": iter(first_turn)}, {"stream": iter(second_turn)}],
+    ) as mock_converse_stream:
         bedrock_chat_completion = BedrockChatCompletion(
             model_id="us.anthropic.claude-opus-5-5",
             runtime_client=MockBedrockRuntimeClient(),
             client=MockBedrockClient(),
         )
-
-        chunks: list[StreamingChatMessageContent] = []
-        async for streaming_messages in bedrock_chat_completion.get_streaming_chat_message_contents(
-            chat_history=chat_history, settings=BedrockChatPromptExecutionSettings()
+        async for _ in bedrock_chat_completion.get_streaming_chat_message_contents(
+            chat_history=chat_history, settings=settings, kernel=kernel
         ):
-            chunks.extend(streaming_messages)
-        response = reduce(lambda p, r: p + r, chunks)
+            pass
 
-        assert response.content == "Hi!"
-        assert response.finish_reason == FinishReason.STOP
+    assert mock_converse_stream.call_args_list[1].kwargs["messages"][1] == {
+        "role": "assistant",
+        "content": [
+            {"reasoningContent": reasoning_block},
+            {"toolUse": {"toolUseId": "call_1", "name": "weather-get", "input": {"city": "Paris"}}},
+        ],
+    }
 
 
 # endregion
