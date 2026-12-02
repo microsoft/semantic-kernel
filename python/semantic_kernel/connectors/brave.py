@@ -6,6 +6,7 @@ import sys
 from collections.abc import AsyncIterable, Callable
 from inspect import getsource
 from typing import Any, ClassVar, Final, Literal
+from urllib.parse import unquote_plus
 
 from httpx import AsyncClient, HTTPStatusError, RequestError
 from pydantic import Field, SecretStr, ValidationError
@@ -274,7 +275,8 @@ class BraveSearch(KernelBaseModel, TextSearch):
             try:
                 for d in self._parse_filter_lambda(f):
                     for field, value in d.items():
-                        params[field] = value
+                        # The parsed values are URL-encoded, and httpx encodes the params again.
+                        params[field] = unquote_plus(value)
             except Exception as exc:
                 logger.warning(f"Failed to parse filter lambda: {f}, ignoring this filter. Error: {exc}")
                 continue
