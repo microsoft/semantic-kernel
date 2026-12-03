@@ -577,6 +577,11 @@ def test_filter_parser(filter_collection, expression, expected_sql, expected_par
         ("x.tenant == None or x.id == 1", '("tenant" IS NULL OR "id" = %s)', [1]),
         ("None == x.tenant == None", '("tenant" IS NULL AND "tenant" IS NULL)', []),
         ("'value' == x.tenant != None", '(%s = "tenant" AND "tenant" IS NOT NULL)', ["value"]),
+        ("x.tenant in ['a', None]", '("tenant" IN (%s) OR "tenant" IS NULL)', ["a"]),
+        ("x.tenant in [None, 'a']", '("tenant" IN (%s) OR "tenant" IS NULL)', ["a"]),
+        ("x.tenant not in ['a', None]", '("tenant" NOT IN (%s) AND "tenant" IS NOT NULL)', ["a"]),
+        ("x.tenant in [None]", '"tenant" IS NULL', []),
+        ("x.tenant not in [None]", '"tenant" IS NOT NULL', []),
     ],
 )
 def test_null_filter_parser(filter_collection, expression, expected_sql, expected_params):
