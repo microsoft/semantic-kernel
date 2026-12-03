@@ -959,7 +959,7 @@ class PostgresCollection(
                                 if not (isinstance(element, ast.Constant) and element.value is None)
                             ]
                             null_check = sql.SQL("{} IS NULL" if isinstance(op, ast.In) else "{} IS NOT NULL").format(
-                                left
+                                parse(left_node)
                             )
                             if not non_null:
                                 return null_check
