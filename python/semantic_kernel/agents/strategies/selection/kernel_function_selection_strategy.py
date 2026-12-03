@@ -79,10 +79,8 @@ class KernelFunctionSelectionStrategy(SelectionStrategy):
             **{k: v for k, v in filtered_arguments.items()},
         }
 
-        arguments = KernelArguments(
-            settings=execution_settings.copy(),
-            **combined_arguments,
-        )
+        combined_arguments.setdefault("settings", execution_settings.copy())
+        arguments = KernelArguments(**combined_arguments)
 
         logger.info(
             f"Kernel Function Selection Strategy next method called, "

@@ -7,8 +7,10 @@ import pytest
 from semantic_kernel.agents.strategies.selection.kernel_function_selection_strategy import (
     KernelFunctionSelectionStrategy,
 )
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.exceptions.agent_exceptions import AgentExecutionException
+from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
 from semantic_kernel.kernel import Kernel
 from tests.unit.agents.test_agent import MockAgent
@@ -121,3 +123,22 @@ async def test_kernel_function_selection_default_result_parser(agents):
 
     assert selected_agent.name == "Agent_1"
     mock_function.invoke.assert_awaited_once()
+
+
+async def test_kernel_function_selection_accepts_explicit_settings(agents):
+    mock_function = AsyncMock(spec=KernelFunction)
+    mock_function.invoke.return_value = MagicMock(value="Agent_1")
+    explicit_settings = {"router": PromptExecutionSettings(service_id="router")}
+    arguments = KernelArguments(settings=PromptExecutionSettings(service_id="default"))
+    arguments["settings"] = explicit_settings
+    strategy = KernelFunctionSelectionStrategy(
+        function=mock_function,
+        kernel=MagicMock(spec=Kernel),
+        arguments=arguments,
+        result_parser=lambda result: result.value,
+    )
+
+    assert await strategy.select_agent(agents, []) is agents[1]
+    invoked_arguments = mock_function.invoke.await_args.kwargs["arguments"]
+    assert invoked_arguments.execution_settings == explicit_settings
+    assert arguments["settings"] is explicit_settings

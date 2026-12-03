@@ -73,10 +73,8 @@ class KernelFunctionTerminationStrategy(TerminationStrategy):
             **{k: v for k, v in filtered_arguments.items()},
         }
 
-        arguments = KernelArguments(
-            settings=execution_settings.copy(),
-            **combined_arguments,
-        )
+        combined_arguments.setdefault("settings", execution_settings.copy())
+        arguments = KernelArguments(**combined_arguments)
 
         logger.info(f"should_agent_terminate, function invoking: `{self.function.fully_qualified_name}`")
 
