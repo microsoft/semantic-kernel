@@ -48,10 +48,23 @@ def test_filter_system_message_handles_developer():
     chat_history.add_user_message("User message")
     assert filter_system_message(chat_history) == "Developer message"
 
-    # System + developer together violate the single system-instruction rule.
+    # System + developer together should both be preserved in order.
     chat_history = ChatHistory()
     chat_history.add_system_message("System message")
     chat_history.add_developer_message("Developer message")
+    chat_history.add_user_message("User message")
+    assert filter_system_message(chat_history) == "System message\n\nDeveloper message"
+
+    # Developer + system order is preserved as well.
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message")
+    chat_history.add_system_message("System message")
+    assert filter_system_message(chat_history) == "Developer message\n\nSystem message"
+
+    # Multiple developer messages still violate the single-instruction-per-role rule.
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message 1")
+    chat_history.add_developer_message("Developer message 2")
     with pytest.raises(ServiceInvalidRequestError):
         filter_system_message(chat_history)
 

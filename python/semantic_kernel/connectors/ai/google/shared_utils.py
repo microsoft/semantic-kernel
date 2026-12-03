@@ -17,22 +17,28 @@ SYSTEM_INSTRUCTION_ROLES = (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)
 
 
 def filter_system_message(chat_history: ChatHistory) -> str | None:
-    """Filter the first system or developer message from the chat history.
+    """Filter system and developer messages from the chat history.
 
     Gemini has no developer role, so developer messages are treated as system
-    instructions. If there are multiple system/developer messages, raise an error.
-    If there are none, return None.
+    instructions. A chat history may contain at most one system message and at
+    most one developer message; when both are present, their contents are
+    combined in order into a single system instruction.
     """
-    if sum(1 for message in chat_history if message.role in SYSTEM_INSTRUCTION_ROLES) > 1:
+    system_count = sum(1 for message in chat_history if message.role == AuthorRole.SYSTEM)
+    developer_count = sum(1 for message in chat_history if message.role == AuthorRole.DEVELOPER)
+    if system_count > 1 or developer_count > 1:
         raise ServiceInvalidRequestError(
             "Multiple system or developer messages in chat history. Only one system instruction is expected."
         )
 
-    for message in chat_history:
-        if message.role in SYSTEM_INSTRUCTION_ROLES:
-            return message.content
+    instructions = [message.content for message in chat_history if message.role in SYSTEM_INSTRUCTION_ROLES]
+    if not instructions:
+        return None
+    if len(instructions) == 1:
+        return instructions[0]
 
-    return None
+    non_empty = [content for content in instructions if content]
+    return "\n\n".join(non_empty) if non_empty else ""
 
 
 FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE = {
