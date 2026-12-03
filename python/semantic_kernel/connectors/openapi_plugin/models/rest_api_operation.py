@@ -429,6 +429,12 @@ class RestApiOperation:
                 continue
             if isinstance(argument, (list, tuple)):
                 argument = [self._serialize_parameter_value(item) for item in argument]
+            elif isinstance(argument, dict):
+                # Object parameters are handled separately: urlencode with
+                # doseq=True would expand a dict by its keys only and drop
+                # the values, so serialize the object to a string instead,
+                # which retains every key and value.
+                argument = str({key: self._serialize_parameter_value(value) for key, value in argument.items()})
             else:
                 argument = self._serialize_parameter_value(argument)
             segments.append((parameter.name, argument))
