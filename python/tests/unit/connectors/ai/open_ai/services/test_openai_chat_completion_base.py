@@ -1276,6 +1276,7 @@ async def test_scmc_every_choice_and_usage_chunk_use_settings_model_id(
 def test_reasoning_content_preserved_with_tool_calls(openai_unit_test_env):
     """Regression test for #14970: reasoning_content on tool-call responses is preserved in ChatHistory requests."""
     from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall, Function
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
     from semantic_kernel.contents.reasoning_content import ReasoningContent
 
     message = ChatCompletionMessage(
@@ -1317,6 +1318,7 @@ def test_reasoning_content_preserved_with_tool_calls(openai_unit_test_env):
 
 def test_reasoning_content_preserved_on_direct_answer(openai_unit_test_env):
     """Regression test for #14970: reasoning_content on direct text responses is replayed without breaking content."""
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
     from semantic_kernel.contents.reasoning_content import ReasoningContent
 
     message = ChatCompletionMessage(
@@ -1385,3 +1387,35 @@ def test_streaming_reasoning_content_preserved(openai_unit_test_env):
         "content": "Done.",
         "reasoning_content": "Step 1. Step 2.",
     }
+
+
+def test_reasoning_content_empty_string_and_none_text_preserved(openai_unit_test_env):
+    """Regression test for #14970: empty reasoning_content='' and ReasoningContent(text=None) are handled safely."""
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
+    from semantic_kernel.contents.reasoning_content import ReasoningContent
+
+    message = ChatCompletionMessage(role="assistant", content="ok", reasoning_content="")
+    response = ChatCompletion(
+        id="resp_empty",
+        choices=[Choice(index=0, message=message, finish_reason="stop")],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion",
+    )
+
+    service = OpenAIChatCompletion()
+    chat_msg = service._create_chat_message_content(response, response.choices[0], {})
+    assert any(isinstance(item, ReasoningContent) and item.text == "" for item in chat_msg.items)
+
+    history = ChatHistory()
+    history.add_message(chat_msg)
+    history.add_message(
+        ChatMessageContent(
+            role="assistant",
+            items=[ReasoningContent(text=None), TextContent(text="next")],
+        )
+    )
+
+    prepared = service._prepare_chat_history_for_request(history)
+    assert prepared[0] == {"role": "assistant", "content": "ok", "reasoning_content": ""}
+    assert prepared[1] == {"role": "assistant", "content": "next", "reasoning_content": ""}

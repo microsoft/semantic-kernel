@@ -178,7 +178,7 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
 
         items: list[Any] = self._get_tool_calls_from_chat_choice(choice)
         items.extend(self._get_function_call_from_chat_choice(choice))
-        if reasoning_content := getattr(choice.message, "reasoning_content", None):
+        if (reasoning_content := getattr(choice.message, "reasoning_content", None)) is not None:
             items.append(ReasoningContent(text=reasoning_content))
         if choice.message.content:
             items.append(TextContent(text=choice.message.content))
@@ -309,7 +309,7 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
                 non_reasoning_items = [item for item in message.items if not isinstance(item, ReasoningContent)]
                 clean_message = message.model_copy(update={"items": non_reasoning_items})
                 msg_dict = clean_message.to_dict(role_key=role_key, content_key=content_key)
-                msg_dict["reasoning_content"] = "".join(item.text for item in reasoning_items)
+                msg_dict["reasoning_content"] = "".join(item.text or "" for item in reasoning_items)
             else:
                 msg_dict = message.to_dict(role_key=role_key, content_key=content_key)
             if self.instruction_role == "developer" and msg_dict[role_key] == "system":
