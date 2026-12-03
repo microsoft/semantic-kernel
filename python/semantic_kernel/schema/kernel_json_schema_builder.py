@@ -178,7 +178,7 @@ class KernelJsonSchemaBuilder:
             return annotation
         if origin is Annotated:
             # Only the annotated type is a type; the metadata that follows it is left alone.
-            return Annotated[(cls._resolve_forward_ref_arg(args[0], globalns), *args[1:])]
+            return Annotated[cls._resolve_forward_ref_arg(args[0], globalns), *args[1:]]
 
         resolved_args = tuple(cls._resolve_forward_ref_arg(arg, globalns) for arg in args)
         if resolved_args == args:
