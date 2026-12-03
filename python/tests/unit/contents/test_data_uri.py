@@ -349,3 +349,9 @@ def test_update_data_with_string_keeps_explicit_base64():
     data_uri = DataUri(data_bytes=b"old", mime_type="text/plain", data_format="base64")
     data_uri.update_data("cGxhaW4gdGV4dA==")
     assert data_uri.data_bytes == b"plain text"
+
+
+def test_update_data_with_string_keeps_array_base64():
+    data_uri = DataUri(data_array=np.array([0x89, 0xFF, 0x00], dtype=np.uint8), mime_type="application/octet-stream")
+    data_uri.update_data("plain text")
+    assert data_uri.to_string() == "data:application/octet-stream;base64,if8A"

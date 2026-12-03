@@ -177,8 +177,16 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         return self.to_string() == value.to_string()
 
     def _format(self) -> str | None:
-        """Return the format written to the data URI: the requested one, or the default for the data."""
-        return self.data_format or self._default_format
+        """Return the format written to the data URI: the requested one, or the default for the data.
+
+        An array always takes precedence over bytes when serializing, so it always defaults to base64,
+        even after a string update has replaced the bytes with text.
+        """
+        if self.data_format:
+            return self.data_format
+        if self.data_array is not None:
+            return "base64"
+        return self._default_format
 
     def _data_str(self) -> str:
         """Return the data as a string."""
