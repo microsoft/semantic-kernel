@@ -711,6 +711,33 @@ def test_build_query_string_with_false_and_boolean_array_parameters():
     assert operation.build_query_string(arguments) == expected_query_string
 
 
+def test_build_query_string_with_object_parameter():
+    parameters = [
+        RestApiParameter(name="filter", type="object", location=RestApiParameterLocation.QUERY, is_required=False),
+    ]
+    operation = RestApiOperation(
+        id="test", method="GET", servers=["https://example.com/"], path="/resource", params=parameters
+    )
+    arguments = {"filter": {"color": "red"}}
+    # doseq expansion must not reduce the object to its keys (filter=color);
+    # the value is retained, as it was before array support was added.
+    expected_query_string = "filter=%7B%27color%27%3A+%27red%27%7D"
+    assert operation.build_query_string(arguments) == expected_query_string
+
+
+def test_build_query_string_with_object_and_array_parameters():
+    parameters = [
+        RestApiParameter(name="filter", type="object", location=RestApiParameterLocation.QUERY, is_required=False),
+        RestApiParameter(name="tags", type="array", location=RestApiParameterLocation.QUERY, is_required=False),
+    ]
+    operation = RestApiOperation(
+        id="test", method="GET", servers=["https://example.com/"], path="/resource", params=parameters
+    )
+    arguments = {"filter": {"color": "red"}, "tags": ["red", "blue"]}
+    expected_query_string = "filter=%7B%27color%27%3A+%27red%27%7D&tags=red&tags=blue"
+    assert operation.build_query_string(arguments) == expected_query_string
+
+
 def test_build_path_with_boolean_parameter():
     parameters = [
         RestApiParameter(name="active", type="boolean", location=RestApiParameterLocation.PATH, is_required=True)
