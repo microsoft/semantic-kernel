@@ -30,7 +30,9 @@ from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.file_reference_content import FileReferenceContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
+from semantic_kernel.contents.reasoning_content import ReasoningContent
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
+from semantic_kernel.contents.streaming_reasoning_content import StreamingReasoningContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
@@ -176,6 +178,8 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
 
         items: list[Any] = self._get_tool_calls_from_chat_choice(choice)
         items.extend(self._get_function_call_from_chat_choice(choice))
+        if reasoning_content := getattr(choice.message, "reasoning_content", None):
+            items.append(ReasoningContent(text=reasoning_content))
         if choice.message.content:
             items.append(TextContent(text=choice.message.content))
         elif hasattr(choice.message, "refusal") and choice.message.refusal:
@@ -203,6 +207,8 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
 
         items: list[Any] = self._get_tool_calls_from_chat_choice(choice)
         items.extend(self._get_function_call_from_chat_choice(choice))
+        if choice.delta and (reasoning_content := getattr(choice.delta, "reasoning_content", None)) is not None:
+            items.append(StreamingReasoningContent(choice_index=choice.index, text=reasoning_content))
         if choice.delta and choice.delta.content is not None:
             items.append(StreamingTextContent(choice_index=choice.index, text=choice.delta.content))
         return StreamingChatMessageContent(
@@ -294,16 +300,22 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
         Returns:
             prepared_chat_history (Any): The prepared chat history for a request.
         """
-        return [
-            {
-                **message.to_dict(role_key=role_key, content_key=content_key),
-                role_key: "developer"
-                if self.instruction_role == "developer" and message.to_dict(role_key=role_key)[role_key] == "system"
-                else message.to_dict(role_key=role_key)[role_key],
-            }
-            for message in chat_history.messages
-            if not isinstance(message, (AnnotationContent, FileReferenceContent))
-        ]
+        prepared: list[dict[str, Any]] = []
+        for message in chat_history.messages:
+            if isinstance(message, (AnnotationContent, FileReferenceContent)):
+                continue
+            reasoning_items = [item for item in message.items if isinstance(item, ReasoningContent)]
+            if reasoning_items and message.role == AuthorRole.ASSISTANT:
+                non_reasoning_items = [item for item in message.items if not isinstance(item, ReasoningContent)]
+                clean_message = message.model_copy(update={"items": non_reasoning_items})
+                msg_dict = clean_message.to_dict(role_key=role_key, content_key=content_key)
+                msg_dict["reasoning_content"] = "".join(item.text for item in reasoning_items)
+            else:
+                msg_dict = message.to_dict(role_key=role_key, content_key=content_key)
+            if self.instruction_role == "developer" and msg_dict[role_key] == "system":
+                msg_dict[role_key] = "developer"
+            prepared.append(msg_dict)
+        return prepared
 
     # endregion
 
