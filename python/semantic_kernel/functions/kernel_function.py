@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from abc import abstractmethod
+from asyncio import CancelledError
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import aclosing, closing
 from copy import copy, deepcopy
@@ -289,6 +290,9 @@ class KernelFunction(KernelBaseModel):
                     current_span.set_attribute(TOOL_CALL_RESULT, result)
 
                 return function_context.result
+            except CancelledError as e:
+                self._handle_exception(current_span, e, attributes)
+                raise
             except Exception as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
@@ -373,6 +377,9 @@ class KernelFunction(KernelBaseModel):
                     except Exception as e:
                         results.append(str(e))
                     current_span.set_attribute(TOOL_CALL_RESULT, json.dumps(results))
+            except CancelledError as e:
+                self._handle_exception(current_span, e, attributes)
+                raise
             except Exception as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
@@ -396,7 +403,7 @@ class KernelFunction(KernelBaseModel):
             cop.metadata.plugin_name = plugin_name
         return cop
 
-    def _handle_exception(self, current_span: trace.Span, exception: Exception, attributes: dict[str, str]) -> None:
+    def _handle_exception(self, current_span: trace.Span, exception: BaseException, attributes: dict[str, str]) -> None:
         """Handle the exception.
 
         Args:
