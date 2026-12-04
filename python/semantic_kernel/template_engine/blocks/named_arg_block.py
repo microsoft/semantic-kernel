@@ -18,7 +18,15 @@ if TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
-NAMED_ARG_REGEX = r"^(?P<name>[0-9A-Za-z_]+)[=]{1}(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|(?P<quote>[\"'])(?P<val>.[^\"^']*)(?P=quote))$"  # noqa: E501
+# The quoted value is a run of characters that is not the matching quote, so the
+# opposite quote and a caret are allowed but a stray matching quote (for example the
+# second quote in arg='first'junk') ends the value and the trailing text fails to
+# match. CodeTokenizer does not quote-track named args, so the regex must reject it.
+NAMED_ARG_REGEX = (
+    r"^(?P<name>[0-9A-Za-z_]+)[=]{1}"
+    r"(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|"
+    r"(?P<quote>[\"'])(?P<val>(?:(?!(?P=quote)).)+)(?P=quote))$"
+)
 
 NAMED_ARG_MATCHER = compile(NAMED_ARG_REGEX)
 

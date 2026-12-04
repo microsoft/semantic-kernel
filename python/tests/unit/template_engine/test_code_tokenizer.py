@@ -2,7 +2,7 @@
 
 from pytest import mark, raises
 
-from semantic_kernel.exceptions import CodeBlockSyntaxError
+from semantic_kernel.exceptions import CodeBlockSyntaxError, NamedArgBlockSyntaxError
 from semantic_kernel.template_engine.blocks.block_types import BlockTypes
 from semantic_kernel.template_engine.code_tokenizer import CodeTokenizer
 
@@ -57,7 +57,7 @@ def test_it_parses_val_blocks(template, content):
         ("f", "f"),
         (" x ", "x"),
         ("foo", "foo"),
-        ("fo.o ", "fo.o"),
+        ("foo.bar ", "foo.bar"),
         (" f.oo", "f.oo"),
         (" bar ", "bar"),
     ],
@@ -128,3 +128,25 @@ def test_named_args():
     assert blocks[1].content == '"direct"'
     assert blocks[2].content == "arg1=$arg1"
     assert blocks[3].content == 'arg2="arg2"'
+
+
+def test_it_rejects_named_arg_with_unescaped_matching_quote():
+    # The named-arg value must not swallow a stray matching quote; text='first'junk' is
+    # malformed and must raise. CodeTokenizer does not quote-track named args, so the block
+    # regex is what has to reject it.
+    with raises(NamedArgBlockSyntaxError):
+        CodeTokenizer.tokenize("p.echo text='first'junk'")
+
+
+def test_it_parses_named_arg_with_caret_and_other_quote():
+    # The already-supported cases must keep tokenizing: a caret in the value and the opposite
+    # quote character inside the value both stay intact.
+    blocks = CodeTokenizer.tokenize("p.echo text='2^10'")
+    assert len(blocks) == 2
+    assert blocks[1].type == BlockTypes.NAMED_ARG
+    assert blocks[1].value.value == "2^10"
+
+    blocks = CodeTokenizer.tokenize('p.echo text="it\'s"')
+    assert len(blocks) == 2
+    assert blocks[1].type == BlockTypes.NAMED_ARG
+    assert blocks[1].value.value == "it's"
