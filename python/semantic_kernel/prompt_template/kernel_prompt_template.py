@@ -98,14 +98,21 @@ class KernelPromptTemplate(PromptTemplateBase):
         # Apply the default of every input variable the caller did not supply. The check
         # mirrors VarBlock.render, which looks a variable up by its exact key. Defaults go
         # into a copy, so the caller's KernelArguments are left untouched and can be
-        # reused with a template that has different defaults.
+        # reused with a template that has different defaults. The copy is built the way
+        # _get_trusted_arguments builds its own: KernelArguments(settings=...) first, then
+        # the items are added one by one. A variable may be named "settings", and passing
+        # it as a keyword argument would collide with that parameter.
         defaults = {
             variable.name: variable.default
             for variable in self.prompt_template_config.input_variables
             if variable.default and (arguments is None or variable.name not in arguments)
         }
         if defaults:
-            arguments = (arguments or KernelArguments()) | defaults
+            merged = KernelArguments(settings=arguments.execution_settings if arguments else None)
+            if arguments:
+                merged.update(arguments)
+            merged.update(defaults)
+            arguments = merged
         return await self.render_blocks(self._blocks, kernel, arguments)
 
     async def render_blocks(
