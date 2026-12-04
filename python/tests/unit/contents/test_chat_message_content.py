@@ -124,13 +124,6 @@ def test_cmc_to_element():
             items=[ImageContent(data=b"test_data", mime_type="image/jpeg")],
         ),
         ChatMessageContent(
-            role=AuthorRole.USER, items=[FunctionCallContent(id="test", name="func_name", arguments="args")]
-        ),
-        ChatMessageContent(
-            role=AuthorRole.USER,
-            items=[FunctionResultContent(id="test", name="func_name", result="result")],
-        ),
-        ChatMessageContent(
             role=AuthorRole.USER,
             items=[AudioContent(uri="http://test/audio.mp3")],
         ),
@@ -149,6 +142,8 @@ def test_cmc_to_element():
                 FunctionCallContent(id="test", name="func_name", arguments="args"),
                 FunctionResultContent(id="test", name="func_name", result="result"),
                 ImageContent(uri="http://test/"),
+                AudioContent(data=b"test_audio", mime_type="audio/mpeg"),
+                BinaryContent(data=b"test_binary", mime_type="application/octet-stream"),
             ],
         ),
     ],
