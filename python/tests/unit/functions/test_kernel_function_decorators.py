@@ -346,7 +346,7 @@ def test_kernel_function_param_annotated_inside_optional():
 
     metadata = KernelFunctionFromMethod(method=func, plugin_name="test").metadata.parameters
     assert metadata[0].schema_data == {"type": "integer", "description": "how many items"}
-    assert metadata[1].schema_data == {"type": "array", "items": {"type": "integer"}}
+    assert metadata[1].schema_data == {"type": "array", "items": {"type": "integer", "description": "an id"}}
 
 
 def test_kernel_function_param_outer_description_wins_over_inner():

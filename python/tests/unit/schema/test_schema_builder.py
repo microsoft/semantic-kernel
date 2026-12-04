@@ -673,15 +673,30 @@ def test_build_model_with_literal_fields():
 @pytest.mark.parametrize(
     "annotated_type, expected",
     [
-        (Annotated[int, "count"], {"type": "integer"}),
-        (Annotated[int, "count"] | None, {"type": ["integer", "null"]}),
-        (Optional[Annotated[str, "city"]], {"type": ["string", "null"]}),
-        (list[Annotated[int, "id"]], {"type": "array", "items": {"type": "integer"}}),
-        (dict[str, Annotated[float, "score"]], {"type": "object", "additionalProperties": {"type": "number"}}),
+        (Annotated[int, "count"], {"type": "integer", "description": "count"}),
+        (Annotated[int, "count"] | None, {"type": ["integer", "null"], "description": "count"}),
+        (Optional[Annotated[str, "city"]], {"type": ["string", "null"], "description": "city"}),
+        (list[Annotated[int, "id"]], {"type": "array", "items": {"type": "integer", "description": "id"}}),
+        (
+            dict[str, Annotated[float, "score"]],
+            {"type": "object", "additionalProperties": {"type": "number", "description": "score"}},
+        ),
+        (Annotated[int, 42], {"type": "integer"}),
     ],
 )
 def test_build_unwraps_nested_annotated(annotated_type, expected):
     assert KernelJsonSchemaBuilder.build(annotated_type) == expected
+
+
+def test_build_nested_annotated_explicit_description_wins():
+    assert KernelJsonSchemaBuilder.build(Annotated[int, "inner"], "outer") == {
+        "type": "integer",
+        "description": "outer",
+    }
+    assert KernelJsonSchemaBuilder.build(Optional[Annotated[int, "inner"]], "outer") == {
+        "type": ["integer", "null"],
+        "description": "outer",
+    }
 
 
 @pytest.mark.parametrize(
@@ -689,11 +704,26 @@ def test_build_unwraps_nested_annotated(annotated_type, expected):
     [
         (
             Optional[Annotated[int | str, "value"]],
-            {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "null"}]},
+            {
+                "anyOf": [
+                    {"type": "integer", "description": "value"},
+                    {"type": "string", "description": "value"},
+                    {"type": "null"},
+                ]
+            },
         ),
         (
             list[Optional[Annotated[int | str, "value"]]],
-            {"type": "array", "items": {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "null"}]}},
+            {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        {"type": "integer", "description": "value"},
+                        {"type": "string", "description": "value"},
+                        {"type": "null"},
+                    ]
+                },
+            },
         ),
     ],
 )

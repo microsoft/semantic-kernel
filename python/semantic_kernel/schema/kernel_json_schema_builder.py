@@ -56,7 +56,11 @@ class KernelJsonSchemaBuilder:
         if get_origin(parameter_type) is Annotated:
             # Annotated[T, ...] only attaches metadata, so the schema is the one of T. This is reached when the
             # Annotated is nested, e.g. ``Annotated[int, "count"] | None`` or ``list[Annotated[int, "id"]]``.
-            return cls.build(get_args(parameter_type)[0], description, structured_output)
+            # A string in the metadata is used as the description unless the caller passed one.
+            inner_type, *metadata = get_args(parameter_type)
+            if description is None:
+                description = next((item for item in metadata if isinstance(item, str)), None)
+            return cls.build(inner_type, description, structured_output)
         if isinstance(parameter_type, KernelBaseModel):
             return cls.build_model_schema(parameter_type, description, structured_output)
         if isinstance(parameter_type, type) and issubclass(parameter_type, Enum):
