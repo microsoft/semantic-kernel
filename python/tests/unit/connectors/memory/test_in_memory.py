@@ -307,6 +307,42 @@ async def test_vectorized_search_similar(collection, distance_function):
         idx += 1
 
 
+@mark.parametrize(
+    "distance_function",
+    [DistanceFunction.COSINE_DISTANCE, DistanceFunction.COSINE_SIMILARITY, DistanceFunction.DEFAULT],
+)
+async def test_vectorized_search_skips_zero_vector_for_cosine(collection, distance_function):
+    for field in collection.definition.fields:
+        if field.name == "vector":
+            field.distance_function = distance_function
+    zero = {"id": "zero", "content": "test content", "vector": [0.0, 0.0, 0.0, 0.0, 0.0]}
+    match = {"id": "match", "content": "test content", "vector": [1.0, 0.0, 0.0, 0.0, 0.0]}
+    other = {"id": "other", "content": "test content", "vector": [0.0, 1.0, 0.0, 0.0, 0.0]}
+    await collection.upsert([zero, match, other])
+    results = await collection.search(
+        vector=[1.0, 0.0, 0.0, 0.0, 0.0],
+        vector_property_name="vector",
+        include_total_count=True,
+    )
+    assert results.total_count == 2
+    assert [res.record["id"] async for res in results.results] == ["match", "other"]
+
+
+@mark.parametrize("include_total_count", [True, False])
+async def test_vectorized_search_only_zero_vectors_reports_zero_total_count(collection, include_total_count):
+    await collection.upsert([
+        {"id": "zero1", "content": "test content", "vector": [0.0, 0.0, 0.0, 0.0, 0.0]},
+        {"id": "zero2", "content": "test content", "vector": [0.0, 0.0, 0.0, 0.0, 0.0]},
+    ])
+    results = await collection.search(
+        vector=[1.0, 0.0, 0.0, 0.0, 0.0],
+        vector_property_name="vector",
+        include_total_count=include_total_count,
+    )
+    assert results.total_count == (0 if include_total_count else None)
+    assert [res async for res in results.results] == []
+
+
 async def test_valid_lambda_filter(collection):
     record1 = {"id": "1", "vector": [1, 2, 3, 4, 5]}
     record2 = {"id": "2", "vector": [5, 4, 3, 2, 1]}
