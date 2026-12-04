@@ -5,7 +5,7 @@ import sys
 from collections.abc import AsyncIterable, Callable, Mapping, Sequence
 from typing import Any, ClassVar, Final, Generic, TypeVar, cast
 
-from numpy import dot
+from numpy import bool_, dot
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.distance import cityblock, cosine, euclidean, hamming, sqeuclidean
 from typing_extensions import override
@@ -320,8 +320,10 @@ class _SafeFilterEvaluator:
     def _compare(self, operator_node: ast.AST, left: Any, right: Any) -> bool:
         """Evaluate a comparison operator."""
         value_ops = (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)
-        if isinstance(operator_node, value_ops) and isinstance(left, bool) != isinstance(right, bool):
-            # bool subclasses int; keep True/False distinct from 1/0, as the other connectors do.
+        # bool subclasses int; keep True/False distinct from 1/0, as the other connectors do.
+        # numpy bools (e.g. from `scores > 0.5`) are not bool subclasses but still count as bools.
+        bool_types = (bool, bool_)
+        if isinstance(operator_node, value_ops) and isinstance(left, bool_types) != isinstance(right, bool_types):
             return isinstance(operator_node, ast.NotEq)
         if isinstance(operator_node, ast.Eq):
             return left == right
@@ -344,7 +346,9 @@ class _SafeFilterEvaluator:
                 found = left in right
             else:
                 # Same bool/number distinction as Eq, so `x in [0]` doesn't match False.
-                found = any(isinstance(item, bool) == isinstance(left, bool) and item == left for item in right)
+                found = any(
+                    isinstance(item, bool_types) == isinstance(left, bool_types) and item == left for item in right
+                )
             return found == isinstance(operator_node, ast.In)
         if isinstance(operator_node, ast.Is):
             return left is right
