@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import asyncio
+import math
 from typing import Annotated
 
 from semantic_kernel.exceptions import FunctionExecutionException
@@ -26,4 +27,7 @@ class WaitPlugin(KernelBaseModel):
                 input = float(input)
             except ValueError as exc:
                 raise FunctionExecutionException("seconds text must be a number") from exc
+        # float() also parses "inf" and "nan", which would sleep forever or fail inside asyncio.
+        if not math.isfinite(input):
+            raise FunctionExecutionException("seconds must be a finite number")
         await asyncio.sleep(abs(input))
