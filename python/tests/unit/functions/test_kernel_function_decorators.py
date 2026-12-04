@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Union
 import pytest
 
 from semantic_kernel.functions.kernel_function_decorator import _process_signature, kernel_function
+from semantic_kernel.functions.kernel_function_from_method import KernelFunctionFromMethod
 from semantic_kernel.kernel_pydantic import KernelBaseModel
 
 if TYPE_CHECKING:
@@ -331,3 +332,28 @@ def test_annotation_parsing(name, annotation, description, type_, is_required):
     assert description == annotation_dict.get("description")
     assert type_ == annotation_dict["type_"]
     assert is_required == annotation_dict["is_required"]
+
+
+def test_kernel_function_param_annotated_inside_optional():
+    @kernel_function
+    def func(count: Annotated[int, "how many items"] | None = None, ids: list[Annotated[int, "an id"]] | None = None):
+        pass
+
+    count, ids = func.__kernel_function_parameters__
+    assert count["description"] == "how many items"
+    assert count["type_"] == "int"
+    assert not count["is_required"]
+
+    metadata = KernelFunctionFromMethod(method=func, plugin_name="test").metadata.parameters
+    assert metadata[0].schema_data == {"type": "integer", "description": "how many items"}
+    assert metadata[1].schema_data == {"type": "array", "items": {"type": "integer", "description": "an id"}}
+
+
+def test_kernel_function_param_outer_description_wins_over_inner():
+    @kernel_function
+    def func(count: Annotated[Annotated[int, "inner"] | None, "outer"] = None):
+        pass
+
+    (count,) = func.__kernel_function_parameters__
+    assert count["description"] == "outer"
+    assert count["type_"] == "int"
