@@ -48,6 +48,29 @@ def test_init_with_val_containing_other_quote_char(content, expected):
     assert named_arg_block.value.value == expected
 
 
+@mark.parametrize(
+    "content",
+    ["test='first'junk'", 'test="first"junk"', "test=''value'"],
+    ids=["trailing_junk_single_quotes", "trailing_junk_double_quotes", "leading_quote"],
+)
+def test_init_rejects_an_unescaped_matching_quote_in_the_value(content):
+    # The value ends at the first quote that matches the opening one, so anything after
+    # it, or a quote right after the opening one, is a syntax error rather than part of
+    # the value.
+    with raises(NamedArgBlockSyntaxError, match=rf".*{content}.*"):
+        NamedArgBlock(content=content)
+
+
+def test_init_with_val_containing_a_caret():
+    # A caret is an ordinary character in a value.
+    assert NamedArgBlock(content="test='a^b'").value.value == "a^b"
+
+
+def test_init_with_val_starting_with_a_newline():
+    # Like a ValBlock, a value may span lines, also when it starts with a newline.
+    assert NamedArgBlock(content="test='\nready'").value.value == "\nready"
+
+
 def test_type_property():
     named_arg_block = NamedArgBlock(content="test=$test_var")
     assert named_arg_block.type == BlockTypes.NAMED_ARG

@@ -18,10 +18,12 @@ if TYPE_CHECKING:
 
 logger: logging.Logger = logging.getLogger(__name__)
 
-# The quoted value uses the same greedy match as ValBlock, so it may contain the other
-# quote character (e.g. arg="it's ready"). Unlike a ValBlock it cannot be empty.
+# The quoted value may contain the other quote character (e.g. arg="it's ready") and may
+# span lines, like a ValBlock. Unlike a ValBlock it cannot be empty, and it cannot contain
+# an unescaped instance of its own quote character: the value ends at the first one.
 NAMED_ARG_REGEX = (
-    r"^(?P<name>[0-9A-Za-z_]+)[=]{1}(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|(?P<quote>[\"'])(?P<val>.+)(?P=quote))$"
+    r"^(?P<name>[0-9A-Za-z_]+)[=]{1}"
+    r"(?P<value>[${1}](?P<var_name>[0-9A-Za-z_]+)|(?P<quote>[\"'])(?P<val>(?:(?!(?P=quote)).)+)(?P=quote))$"
 )
 
 NAMED_ARG_MATCHER = compile(NAMED_ARG_REGEX, flags=S)
