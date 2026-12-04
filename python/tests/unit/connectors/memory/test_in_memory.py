@@ -2,9 +2,11 @@
 
 import ast
 
+import numpy as np
 from pydantic import ConfigDict, Field, model_serializer
 from pytest import fixture, mark, raises
 
+from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
 from semantic_kernel.connectors.in_memory import InMemoryCollection, InMemoryStore
 from semantic_kernel.data._shared import default_dynamic_filter_function
 from semantic_kernel.data.vector import DistanceFunction
@@ -518,3 +520,35 @@ async def test_large_sequence_repeat_filter_is_blocked(collection):
 
     with raises(VectorStoreOperationException, match="Sequence repetition in filter expressions exceeds the maximum"):
         collection._get_filtered_records(type("opt", (), {"filter": "lambda x: [0] * 2000000000"})())
+
+
+class _RecordingEmbeddingGenerator(EmbeddingGeneratorBase):
+    texts: list = Field(default_factory=list)
+
+    async def generate_embeddings(self, texts, settings=None, **kwargs):
+        self.texts.extend(texts)
+        return np.array([[float(len(text))] * 5 for text in texts])
+
+
+@mark.parametrize(
+    "vector",
+    [
+        [0.1, 0.2, 0.3, 0.4, 0.5],
+        (1, 2, 3, 4, 5),
+        np.array([0.1, 0.2, 0.3, 0.4, 0.5]),
+        list(np.array([0.1, 0.2, 0.3, 0.4, 0.5], dtype=np.float32)),
+    ],
+)
+async def test_upsert_keeps_precomputed_vector_with_embedding_generator(definition, vector):
+    generator = _RecordingEmbeddingGenerator(ai_model_id="test")
+    collection = InMemoryCollection(
+        collection_name="test", record_type=dict, definition=definition, embedding_generator=generator
+    )
+    await collection.upsert([
+        {"id": "precomputed", "content": "a", "vector": vector},
+        {"id": "text", "content": "b", "vector": "embed me"},
+    ])
+
+    assert generator.texts == ["embed me"]
+    assert list(collection.inner_storage["precomputed"]["vector"]) == list(vector)
+    assert list(collection.inner_storage["text"]["vector"]) == [8.0] * 5
