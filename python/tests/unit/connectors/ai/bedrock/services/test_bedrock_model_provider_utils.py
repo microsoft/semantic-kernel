@@ -4,7 +4,14 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from semantic_kernel.connectors.ai.bedrock.bedrock_prompt_execution_settings import BedrockChatPromptExecutionSettings
+from semantic_kernel.connectors.ai.bedrock.bedrock_prompt_execution_settings import (
+    BedrockChatPromptExecutionSettings,
+    BedrockTextPromptExecutionSettings,
+)
+from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_meta_llama import (
+    get_text_completion_request_body,
+    parse_text_completion_response,
+)
 from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_model_provider import (
     BedrockModelProvider,
 )
@@ -484,3 +491,18 @@ def test_update_settings_from_function_choice_configuration_skips_params_exclude
     schema = settings.tools[0]["toolSpec"]["inputSchema"]["json"]
     assert list(schema["properties"]) == ["query"]
     assert schema["required"] == ["query"]
+
+
+def test_meta_llama_text_completion_request_body_uses_top_p():
+    body = get_text_completion_request_body("Hi", BedrockTextPromptExecutionSettings(top_p=0.5))
+
+    assert body == {"prompt": "Hi", "top_p": 0.5}
+
+
+def test_meta_llama_text_completion_response_reads_generation_token_count():
+    response = {"generation": "Hello", "prompt_token_count": 3, "generation_token_count": 2, "stop_reason": "stop"}
+
+    usage = parse_text_completion_response(response, "meta.llama3-8b-instruct-v1:0")[0].metadata["usage"]
+
+    assert usage.prompt_tokens == 3
+    assert usage.completion_tokens == 2
