@@ -3,11 +3,34 @@
 import logging
 import types
 from collections.abc import Callable
-from inspect import Parameter, Signature, isasyncgenfunction, isclass, isgeneratorfunction, signature
-from typing import Annotated, Any, ForwardRef, Union, get_args, get_origin
+from inspect import Parameter, Signature, getclosurevars, isasyncgenfunction, isclass, isgeneratorfunction, signature
+from typing import Annotated, Any, ForwardRef, Union, get_args, get_origin, get_type_hints
 
 NoneType = type(None)
 logger = logging.getLogger(__name__)
+
+
+def _resolve_forward_references(func: Callable[..., object], func_sig: Signature) -> Signature:
+    """Resolve nested forward references using the decorated function's namespace."""
+    try:
+        closure_vars = getclosurevars(func)
+        type_hints = get_type_hints(
+            func,
+            globalns=getattr(func, "__globals__", None),
+            localns=closure_vars.nonlocals,
+            include_extras=True,
+        )
+    except (AttributeError, NameError, TypeError):
+        return func_sig
+
+    parameters = [
+        parameter.replace(annotation=type_hints.get(parameter.name, parameter.annotation))
+        for parameter in func_sig.parameters.values()
+    ]
+    return func_sig.replace(
+        parameters=parameters,
+        return_annotation=type_hints.get("return", func_sig.return_annotation),
+    )
 
 
 def kernel_function(
@@ -65,7 +88,7 @@ def kernel_function(
         setattr(func, "__kernel_function_name__", name or getattr(func, "__name__", "unknown"))
         setattr(func, "__kernel_function_streaming__", isasyncgenfunction(func) or isgeneratorfunction(func))
         logger.debug(f"Parsing decorator for function: {getattr(func, '__kernel_function_name__')}")
-        func_sig = signature(func, eval_str=True)
+        func_sig = _resolve_forward_references(func, signature(func, eval_str=True))
 
         annotations = _process_signature(func_sig)
         logger.debug(f"{annotations=}")
