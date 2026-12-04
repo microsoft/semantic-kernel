@@ -196,6 +196,8 @@ async def test_upsert_with_pydantic_serialization_aliases(definition, record_typ
     keys = await collection.upsert(records if batch else records[0])
     assert keys == (["first", "second"] if batch else "first")
     assert set(collection.inner_storage) == ({"first", "second"} if batch else {"first"})
+    # The serializer's alias names are restored on the way back out.
+    assert await collection.get("first", include_vectors=True) == records[0]
 
     await collection.delete(["first", "second"] if batch else "first")
     assert collection.inner_storage == {}
