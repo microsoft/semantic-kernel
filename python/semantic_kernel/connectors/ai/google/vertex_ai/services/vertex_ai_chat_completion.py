@@ -13,6 +13,7 @@ from semantic_kernel.connectors.ai.chat_completion_client_base import ChatComple
 from semantic_kernel.connectors.ai.completion_usage import CompletionUsage
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.connectors.ai.google.shared_utils import (
+    SYSTEM_INSTRUCTION_ROLES,
     collapse_function_call_results_in_chat_history,
     filter_system_message,
     format_gemini_function_name_to_kernel_function_fully_qualified_name,
@@ -214,9 +215,9 @@ class VertexAIChatCompletion(VertexAIBase, ChatCompletionClientBase):
         chat_request_messages: list[Content] = []
 
         for message in chat_history.messages:
-            if message.role == AuthorRole.SYSTEM:
-                # Skip system messages since they are not part of the chat request.
-                # System message will be provided as system_instruction in the model.
+            if message.role in SYSTEM_INSTRUCTION_ROLES:
+                # Skip system and developer messages since they are not part of the chat request.
+                # They are provided as system_instruction in the model.
                 continue
             if message.role == AuthorRole.USER:
                 chat_request_messages.append(Content(role="user", parts=format_user_message(message)))

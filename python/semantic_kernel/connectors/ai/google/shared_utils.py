@@ -13,22 +13,32 @@ from semantic_kernel.exceptions.service_exceptions import ServiceInvalidRequestE
 logger: logging.Logger = logging.getLogger(__name__)
 
 
-def filter_system_message(chat_history: ChatHistory) -> str | None:
-    """Filter the first system message from the chat history.
+SYSTEM_INSTRUCTION_ROLES = (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)
 
-    If there are multiple system messages, raise an error.
-    If there are no system messages, return None.
+
+def filter_system_message(chat_history: ChatHistory) -> str | None:
+    """Filter system and developer messages from the chat history.
+
+    Gemini has no developer role, so developer messages are treated as system
+    instructions. A chat history may contain at most one system message and at
+    most one developer message; when both are present, their contents are
+    combined in order into a single system instruction.
     """
-    if len([message for message in chat_history if message.role == AuthorRole.SYSTEM]) > 1:
+    system_count = sum(1 for message in chat_history if message.role == AuthorRole.SYSTEM)
+    developer_count = sum(1 for message in chat_history if message.role == AuthorRole.DEVELOPER)
+    if system_count > 1 or developer_count > 1:
         raise ServiceInvalidRequestError(
-            "Multiple system messages in chat history. Only one system message is expected."
+            "Multiple system or developer messages in chat history. Only one system instruction is expected."
         )
 
-    for message in chat_history:
-        if message.role == AuthorRole.SYSTEM:
-            return message.content
+    instructions = [message.content for message in chat_history if message.role in SYSTEM_INSTRUCTION_ROLES]
+    if not instructions:
+        return None
+    if len(instructions) == 1:
+        return instructions[0]
 
-    return None
+    non_empty = [content for content in instructions if content]
+    return "\n\n".join(non_empty) if non_empty else ""
 
 
 FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE = {
