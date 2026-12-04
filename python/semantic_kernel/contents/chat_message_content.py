@@ -324,8 +324,8 @@ class ChatMessageContent(KernelContent):
         else:
             ret[content_key] = self._parse_items()
         if self.role == AuthorRole.TOOL:
-            assert isinstance(self.items[0], FunctionResultContent)  # nosec
-            ret["tool_call_id"] = self.items[0].id or ""
+            result_item = next((item for item in self.items if isinstance(item, FunctionResultContent)), None)
+            ret["tool_call_id"] = (result_item.id or "") if result_item else ""
         if self.role != AuthorRole.TOOL and self.name:
             ret["name"] = self.name
         return ret
