@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -87,16 +88,15 @@ public sealed class DocumentPlugin
         [Description("Path to the file to read")] string filePath,
         CancellationToken cancellationToken = default)
     {
-        var canonicalPath = CanonicalizePath(filePath);
-
-        this._logger.LogDebug("Reading text from {0}", canonicalPath);
-
-        if (!this.IsFilePathAllowed(canonicalPath))
+        if (!this.TryGetAllowedFilePath(filePath, out var canonicalPath))
         {
             throw new InvalidOperationException("Reading from the provided location is not allowed.");
         }
 
-        using var stream = await this._fileSystemConnector.GetFileContentStreamAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
+        this._logger.LogDebug("Reading text from {0}", canonicalPath);
+
+        using var stream = await this._fileSystemConnector.GetFileContentStreamAsync(
+            canonicalPath, this._allowedDirectories!, cancellationToken).ConfigureAwait(false);
         return this._documentConnector.ReadText(stream);
     }
 
@@ -109,102 +109,67 @@ public sealed class DocumentPlugin
         [Description("Destination file path")] string filePath,
         CancellationToken cancellationToken = default)
     {
-        var canonicalPath = CanonicalizePath(filePath);
-
-        if (!this.IsFilePathAllowed(canonicalPath))
+        if (!this.TryGetAllowedFilePath(filePath, out var canonicalPath))
         {
             throw new InvalidOperationException("Writing to the provided location is not allowed.");
         }
 
-        // If the document already exists, open it. If not, create it.
-        if (await this._fileSystemConnector.FileExistsAsync(canonicalPath, cancellationToken).ConfigureAwait(false))
-        {
-            this._logger.LogDebug("Writing text to file {0}", canonicalPath);
-            using Stream stream = await this._fileSystemConnector.GetWriteableFileStreamAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
-            this._documentConnector.AppendText(stream, text);
-        }
-        else
+        var opened = await this._fileSystemConnector.OpenUpdateAsync(
+            canonicalPath, this._allowedDirectories!, cancellationToken).ConfigureAwait(false);
+        using var stream = opened.Stream;
+        if (opened.Created)
         {
             this._logger.LogDebug("File does not exist. Creating file at {0}", canonicalPath);
-            using Stream stream = await this._fileSystemConnector.CreateFileAsync(canonicalPath, cancellationToken).ConfigureAwait(false);
             this._documentConnector.Initialize(stream);
-
-            this._logger.LogDebug("Writing text to {0}", canonicalPath);
-            this._documentConnector.AppendText(stream, text);
         }
+
+        this._logger.LogDebug("Writing text to {0}", canonicalPath);
+        this._documentConnector.AppendText(stream, text);
     }
 
     #region private
     private HashSet<string>? _allowedDirectories = [];
 
     /// <summary>
-    /// Expands environment variables and resolves the path to its canonical form.
-    /// This must be called before validation to prevent validate/use mismatches.
+    /// Expands environment variables, resolves the path to its canonical form and checks whether it
+    /// falls within one of the allowed directories. Subdirectories of allowed directories are also permitted.
+    /// The connector must still enforce the allowed directories when opening the file.
     /// </summary>
-    private static string CanonicalizePath(string path)
+    private bool TryGetAllowedFilePath(string path, out string canonicalPath)
     {
-        Verify.NotNullOrWhiteSpace(path);
+        // String-only normalization: expands environment variables and rejects UNC paths without touching the filesystem.
+        canonicalPath = SecureFileSystem.NormalizePath(path, expandEnvironmentVariables: true);
 
-        if (IsUncOrExtendedPath(path))
+        if (string.IsNullOrEmpty(Path.GetDirectoryName(canonicalPath)))
         {
-            throw new ArgumentException("Invalid file path, UNC paths are not supported.", nameof(path));
+            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(path));
         }
 
-        // Expand environment variables first, then canonicalize — so that
-        // validation and I/O operate on the same resolved path.
-        var expanded = Environment.ExpandEnvironmentVariables(path);
-
-        // Re-check after expansion: an env var could have expanded to a UNC
-        // or extended-path prefix (e.g., %NETSHARE% → \\server\share).
-        if (IsUncOrExtendedPath(expanded))
-        {
-            throw new ArgumentException("Invalid file path, UNC paths are not supported.", nameof(path));
-        }
-
-        // Resolve the full path first (a pure string operation that does not touch the
-        // filesystem). A relative path can still resolve to a UNC path here, for example
-        // when the current directory is a UNC share, so re-check before GetSafeFullPath
-        // probes the filesystem while resolving symbolic links.
-        var fullPath = Path.GetFullPath(expanded);
-        if (IsUncOrExtendedPath(fullPath))
-        {
-            throw new ArgumentException("Invalid file path, UNC paths are not supported.", nameof(path));
-        }
-
-        return PathUtilities.GetSafeFullPath(fullPath);
-    }
-
-    /// <summary>
-    /// Returns true if the path starts with any combination of two directory separators
-    /// (e.g. <c>\\</c>, <c>//</c>, <c>/\</c>, <c>\/</c>), all of which resolve to UNC or
-    /// extended-length/device paths on Windows.
-    /// </summary>
-    private static bool IsUncOrExtendedPath(string path) =>
-        path.Length >= 2 &&
-        (path[0] is '/' or '\\') &&
-        (path[1] is '/' or '\\');
-
-    /// <summary>
-    /// Checks whether a canonicalized file path falls within one of the allowed directories.
-    /// Subdirectories of allowed directories are also permitted.
-    /// </summary>
-    private bool IsFilePathAllowed(string canonicalPath)
-    {
-        string? directoryPath = Path.GetDirectoryName(canonicalPath);
-
-        if (string.IsNullOrEmpty(directoryPath))
-        {
-            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(canonicalPath));
-        }
-
+        // Avoid probing the filesystem when no directories are allowed.
         if (this._allowedDirectories is null || this._allowedDirectories.Count == 0)
         {
             return false;
         }
 
+        try
+        {
+            canonicalPath = PathUtilities.GetSafeFullPath(canonicalPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SecurityException)
+        {
+            // Caller-path resolution failures must not disclose filesystem details.
+            return false;
+        }
+
+        var directoryPath = Path.GetDirectoryName(canonicalPath);
+        if (string.IsNullOrEmpty(directoryPath))
+        {
+            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(path));
+        }
+
         foreach (var allowedDirectory in this._allowedDirectories)
         {
-            var canonicalAllowed = PathUtilities.GetSafeFullPath(allowedDirectory);
+            var canonicalAllowed = PathUtilities.GetSafeFullPath(SecureFileSystem.NormalizePath(allowedDirectory));
             var separator = Path.DirectorySeparatorChar.ToString();
             if (!canonicalAllowed.EndsWith(separator, PathUtilities.PathComparison))
             {

@@ -36,9 +36,9 @@ class MistralAIChatPromptExecutionSettings(MistralAIPromptExecutionSettings):
     temperature: Annotated[float | None, Field(ge=0.0, le=2.0)] = None
     top_p: Annotated[float | None, Field(ge=0.0, le=1.0)] = None
     random_seed: int | None = None
-    presence_penalty: Annotated[float | None, Field(gt=0)] = None
-    frequency_penalty: Annotated[float | None, Field(gt=0)] = None
-    n: Annotated[int | None, Field(gt=1)] = None
+    presence_penalty: Annotated[float | None, Field(ge=-2.0, le=2.0)] = None
+    frequency_penalty: Annotated[float | None, Field(ge=-2.0, le=2.0)] = None
+    n: Annotated[int | None, Field(ge=1)] = None
     retries: utils.RetryConfig | None = None
     server_url: str | None = None
     timeout_ms: int | None = None
@@ -56,3 +56,15 @@ class MistralAIChatPromptExecutionSettings(MistralAIPromptExecutionSettings):
             "on the function choice configuration.",
         ),
     ] = None
+
+    def prepare_settings_dict(self, **kwargs) -> dict[str, Any]:
+        """Prepare the settings as a dictionary for sending to the AI service.
+
+        The Mistral SDK has no `seed` parameter, it takes `random_seed`, so `seed` is sent
+        as `random_seed` unless that one is set explicitly.
+        """
+        settings = super().prepare_settings_dict(**kwargs)
+        seed = settings.pop("seed", None)
+        if seed is not None:
+            settings.setdefault("random_seed", seed)
+        return settings

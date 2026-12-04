@@ -5,6 +5,8 @@ import pytest
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
+from semantic_kernel.contents.audio_content import AudioContent
+from semantic_kernel.contents.binary_content import BinaryContent
 from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
@@ -12,6 +14,7 @@ from semantic_kernel.contents.function_result_content import FunctionResultConte
 from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
+from semantic_kernel.contents.utils.status import Status
 from semantic_kernel.exceptions import ContentInitializationError
 from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.kernel import Kernel
@@ -31,6 +34,30 @@ def mock_chat_completion_response() -> ChatCompletion:
         model="test",
         object="chat.completion",
     )
+
+
+@pytest.mark.parametrize("serializer", [str, ChatHistory.to_prompt], ids=["str", "to_prompt"])
+@pytest.mark.parametrize("status", list(Status))
+def test_xml_roundtrip_preserves_message_status(status: Status, serializer):
+    history = ChatHistory(messages=[ChatMessageContent(role=AuthorRole.ASSISTANT, content="Working", status=status)])
+
+    xml = serializer(history)
+    restored = ChatHistory.from_rendered_prompt(xml)
+
+    assert f'status="{status.value}"' in xml
+    assert restored[0].status is status
+
+
+@pytest.mark.parametrize("serializer", [str, ChatHistory.to_prompt], ids=["str", "to_prompt"])
+def test_xml_serialization_omits_cleared_message_status(serializer):
+    message = ChatMessageContent(role=AuthorRole.ASSISTANT, content="Working", status=Status.IN_PROGRESS)
+    message.status = None
+
+    xml = serializer(ChatHistory(messages=[message]))
+    restored = ChatHistory.from_rendered_prompt(xml)
+
+    assert "status=" not in xml
+    assert restored[0].status is None
 
 
 def test_init_with_system_message_only():
@@ -133,6 +160,20 @@ def test_add_tool_message_to_dict_succeeds(chat_history: ChatHistory):
     assert result["tool_call_id"] == "call_123"
 
 
+def test_add_tool_message_empty_content_to_dict_succeeds(chat_history: ChatHistory):
+    chat_history.add_tool_message("", tool_call_id="call_123")
+    msg = chat_history.messages[-1]
+    assert msg.role == AuthorRole.TOOL
+    assert len(msg.items) == 1
+    assert isinstance(msg.items[0], FunctionResultContent)
+    assert msg.items[0].result == ""
+    assert msg.items[0].id == "call_123"
+    result = msg.to_dict()
+    assert result["content"] == ""
+    assert result["role"] == AuthorRole.TOOL
+    assert result["tool_call_id"] == "call_123"
+
+
 def test_add_tool_message_list(chat_history: ChatHistory):
     content = [FunctionResultContent(id="test", result="Tool message")]
     chat_history.add_tool_message(content)
@@ -230,6 +271,34 @@ def test_iter(chat_history: ChatHistory):
         chat_history.add_user_message(msg)
     for i, message in enumerate(chat_history):
         assert message.content == messages[i]
+
+
+@pytest.mark.parametrize(
+    "get_messages",
+    [lambda history: history, lambda history: history.messages, lambda history: iter(history)],
+    ids=["history", "messages", "iterator"],
+)
+def test_replace_from_same_history(chat_history: ChatHistory, get_messages):
+    chat_history.add_user_message("Question")
+    chat_history.add_assistant_message("Answer")
+    expected_messages = list(chat_history)
+    messages = chat_history.messages
+
+    chat_history.replace(get_messages(chat_history))
+
+    assert chat_history.messages == expected_messages
+    assert chat_history.messages is messages
+
+
+def test_replace_from_filtered_history(chat_history: ChatHistory):
+    chat_history.add_system_message("Instructions")
+    chat_history.add_user_message("Question")
+    chat_history.add_assistant_message("Answer")
+    expected_messages = chat_history.messages[:2]
+
+    chat_history.replace(message for message in chat_history if message.role != AuthorRole.ASSISTANT)
+
+    assert chat_history.messages == expected_messages
 
 
 def test_eq():
@@ -670,3 +739,86 @@ def test_chat_history_serialize(chat_history: ChatHistory):
     ])
     chat_history.add_tool_message([FunctionResultContent(id="test1", result=custom_result)])
     assert "CustomResultTestValue" in chat_history.serialize()
+
+
+ENTITY_TEXTS = [
+    "What does &amp; mean in HTML?",
+    "Write &lt;b&gt; as text",
+    "Use &#x3a; as a colon",
+    "Tom & Jerry <3",
+]
+
+
+@pytest.mark.parametrize("text", ENTITY_TEXTS)
+async def test_template_message_input_is_decoded_once(text: str):
+    template = '<message role="user">{{$input}}</message>'
+    rendered = await KernelPromptTemplate(
+        prompt_template_config=PromptTemplateConfig(name="test", description="test", template=template)
+    ).render(kernel=Kernel(), arguments=KernelArguments(input=text))
+
+    chat_history = ChatHistory.from_rendered_prompt(rendered)
+    assert chat_history.messages[0].role == AuthorRole.USER
+    assert chat_history.messages[0].content == text
+
+
+@pytest.mark.parametrize("text", ENTITY_TEXTS)
+async def test_template_plain_input_is_decoded_once(text: str):
+    template = "{{$input}}"
+    rendered = await KernelPromptTemplate(
+        prompt_template_config=PromptTemplateConfig(name="test", description="test", template=template)
+    ).render(kernel=Kernel(), arguments=KernelArguments(input=text))
+
+    chat_history = ChatHistory.from_rendered_prompt(rendered)
+    assert chat_history.messages[0].content == text
+
+
+@pytest.mark.parametrize("text", ENTITY_TEXTS)
+async def test_template_text_after_message_is_decoded_once(text: str):
+    template = '<message role="system">rules</message>{{$input}}'
+    rendered = await KernelPromptTemplate(
+        prompt_template_config=PromptTemplateConfig(name="test", description="test", template=template)
+    ).render(kernel=Kernel(), arguments=KernelArguments(input=text))
+
+    chat_history = ChatHistory.from_rendered_prompt(rendered)
+    assert chat_history.messages[1].content == text
+
+
+@pytest.mark.parametrize("text", ENTITY_TEXTS)
+async def test_template_cdata_input_is_decoded_once(text: str):
+    template = '<message role="user"><![CDATA[{{$input}}]]></message>'
+    rendered = await KernelPromptTemplate(
+        prompt_template_config=PromptTemplateConfig(name="test", description="test", template=template)
+    ).render(kernel=Kernel(), arguments=KernelArguments(input=text))
+
+    chat_history = ChatHistory.from_rendered_prompt(rendered)
+    assert chat_history.messages[0].content == text
+
+
+@pytest.mark.parametrize("text", ENTITY_TEXTS)
+def test_chat_history_prompt_round_trip_keeps_entities(text: str):
+    chat_history = ChatHistory()
+    chat_history.add_user_message(text)
+    chat_history.add_assistant_message(text)
+
+    restored = ChatHistory.from_rendered_prompt(chat_history.to_prompt())
+    assert [message.content for message in restored.messages] == [text, text]
+
+
+def test_chat_history_prompt_round_trip_preserves_audio_and_binary_content():
+    chat_history = ChatHistory()
+    audio = AudioContent(data=b"test_audio", mime_type="audio/mpeg")
+    binary = BinaryContent(data=b"test_binary", mime_type="application/octet-stream")
+    chat_history.add_user_message([audio])
+    chat_history.add_assistant_message([binary])
+
+    prompt = chat_history.to_prompt()
+    restored = ChatHistory.from_rendered_prompt(prompt)
+
+    assert len(restored.messages) == 2
+    assert restored.messages[0].role == AuthorRole.USER
+    assert isinstance(restored.messages[0].items[0], AudioContent)
+    assert restored.messages[0].items[0] == audio
+
+    assert restored.messages[1].role == AuthorRole.ASSISTANT
+    assert isinstance(restored.messages[1].items[0], BinaryContent)
+    assert restored.messages[1].items[0] == binary

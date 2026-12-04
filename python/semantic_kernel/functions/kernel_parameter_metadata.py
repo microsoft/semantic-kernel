@@ -20,6 +20,7 @@ class KernelParameterMetadata(KernelBaseModel):
     type_object: Any | None = Field(default=None, exclude=True)
     schema_data: dict[str, Any] | None = None
     include_in_function_choices: bool = True
+    is_nullable: bool = Field(default=False, exclude=True)
 
     @model_validator(mode="before")
     @classmethod
