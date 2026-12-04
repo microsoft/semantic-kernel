@@ -21,6 +21,7 @@ from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.contents.function_result_content import FunctionResultContent
 from semantic_kernel.contents.image_content import ImageContent
+from semantic_kernel.contents.reasoning_content import ReasoningContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
@@ -263,6 +264,16 @@ def test_format_assistant_message_function_call_content() -> None:
     assert tool_use["toolUseId"] == "fc1"
     assert tool_use["name"] == "plugin-function"
     assert tool_use["input"] == {"param": "value"}
+
+
+def test_format_assistant_message_reasoning_without_signature_is_not_sent() -> None:
+    """Test that reasoning without a signature (e.g. from another service) is left out of the request."""
+    assistant_message = ChatMessageContent(
+        role=AuthorRole.ASSISTANT, items=[ReasoningContent(text="thoughts"), TextContent(text="Hi")]
+    )
+
+    formatted = MESSAGE_CONVERTERS[AuthorRole.ASSISTANT](assistant_message)
+    assert formatted["content"] == [{"text": "Hi"}]
 
 
 def test_format_assistant_message_image_content_raises() -> None:
