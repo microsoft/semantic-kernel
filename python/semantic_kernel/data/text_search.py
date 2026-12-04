@@ -118,6 +118,7 @@ class TextSearch:
         skip: int = 0,
         include_total_count: bool = False,
         filter_update_function: DynamicFilterFunction | None = None,
+        string_mapper: Callable[[TextSearchResult], str] | None = None,
     ) -> KernelFunction:
         """Create a kernel function from a search function.
 
@@ -160,6 +161,7 @@ class TextSearch:
         skip: int = 0,
         include_total_count: bool = False,
         filter_update_function: DynamicFilterFunction | None = None,
+        string_mapper: Callable[[Any], str] | None = None,
     ) -> KernelFunction:
         """Create a kernel function from a search function.
 
