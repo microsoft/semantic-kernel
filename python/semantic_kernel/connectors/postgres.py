@@ -948,6 +948,25 @@ class PostgresCollection(
                                 parse(left_node)
                             )
                     left = parse(left_node)
+                    if isinstance(op, (ast.In, ast.NotIn)) and isinstance(right_node, ast.List):
+                        has_null = any(
+                            isinstance(element, ast.Constant) and element.value is None for element in right_node.elts
+                        )
+                        if has_null:
+                            non_null = [
+                                element
+                                for element in right_node.elts
+                                if not (isinstance(element, ast.Constant) and element.value is None)
+                            ]
+                            null_check = sql.SQL("{} IS NULL" if isinstance(op, ast.In) else "{} IS NOT NULL").format(
+                                parse(left_node)
+                            )
+                            if not non_null:
+                                return null_check
+                            keyword = "IN" if isinstance(op, ast.In) else "NOT IN"
+                            comparison = sql.SQL(f"{{}} {keyword} {{}}").format(left, parse(ast.List(elts=non_null)))
+                            joiner = " OR " if isinstance(op, ast.In) else " AND "
+                            return sql.SQL("({})").format(sql.SQL(joiner).join([comparison, null_check]))
                     right = parse(right_node)
                     match op:
                         case ast.In():
