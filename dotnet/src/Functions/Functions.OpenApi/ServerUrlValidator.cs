@@ -28,6 +28,8 @@ internal static class ServerUrlValidator
     /// <param name="dnsResolver">Optional DNS resolver for testing. When <see langword="null"/>,
     /// <see cref="Dns.GetHostAddressesAsync(string)"/> is used.</param>
     /// <returns>The validated DNS addresses to bind to the connection, or an empty array when DNS validation is bypassed.</returns>
+    /// <exception cref="PlatformNotSupportedException">The URL has a hostname that must be validated,
+    /// and the current target cannot bind HTTP connections to validated addresses.</exception>
     public static async Task<IPAddress[]> ValidateAsync(
         Uri url,
         RestApiOperationServerUrlValidationOptions? options,
@@ -71,6 +73,19 @@ internal static class ServerUrlValidator
         {
             return [];
         }
+
+#if !NET
+        // This target cannot bind the connection to the addresses validated below, and the
+        // HTTP client would resolve the hostname again when sending the request.
+        if (url.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6))
+        {
+            throw new PlatformNotSupportedException(
+                $"The request URI '{url}' is not allowed: requests to hostnames require a .NET target that supports " +
+                "binding HTTP connections to validated addresses. To allow this URL, add it to " +
+                $"{nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowedBaseUrls)} " +
+                $"or set {nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowPrivateNetworkAccess)} = true.");
+        }
+#endif
 
         return await PublicNetworkAddressValidator.ValidateAsync(
             url, cancellationToken, dnsResolver,
