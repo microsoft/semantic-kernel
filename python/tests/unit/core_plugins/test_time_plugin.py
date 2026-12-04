@@ -1,9 +1,10 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import datetime
+import locale
 from unittest import mock
 
-from pytest import raises
+from pytest import mark, raises, skip
 
 import semantic_kernel as sk
 from semantic_kernel.core_plugins.time_plugin import TimePlugin
@@ -71,6 +72,36 @@ def test_date_matching_last_day_name():
     with mock.patch("datetime.date", wraps=datetime.date) as dt:
         dt.today.return_value = test_mock_today
         assert plugin.date_matching_last_day_name("Friday") == "Friday, 10 January, 2031"
+
+
+@mark.parametrize("day_name", ["friday", "FRIDAY", " Friday "])
+def test_date_matching_last_day_name_ignores_case_and_whitespace(day_name: str):
+    plugin = TimePlugin()
+
+    with mock.patch("datetime.date", wraps=datetime.date) as dt:
+        dt.today.return_value = test_mock_today
+        assert plugin.date_matching_last_day_name(day_name) == "Friday, 10 January, 2031"
+
+
+def test_date_matching_last_day_name_does_not_depend_on_locale():
+    plugin = TimePlugin()
+    original_locale = locale.setlocale(locale.LC_TIME)
+    for german_locale in ("de_DE.UTF-8", "de_DE", "German_Germany.1252"):
+        try:
+            locale.setlocale(locale.LC_TIME, german_locale)
+            break
+        except locale.Error:
+            continue
+    else:
+        skip("No German locale available")
+
+    try:
+        with mock.patch("datetime.date", wraps=datetime.date) as dt:
+            dt.today.return_value = test_mock_today
+            result = plugin.date_matching_last_day_name("Friday")
+        assert result == datetime.date(2031, 1, 10).strftime("%A, %d %B, %Y")
+    finally:
+        locale.setlocale(locale.LC_TIME, original_locale)
 
 
 def test_date_matching_last_day_name_fail():
