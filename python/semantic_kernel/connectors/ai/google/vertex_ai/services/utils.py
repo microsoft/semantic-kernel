@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from google.cloud.aiplatform_v1beta1.types.content import Candidate
 from vertexai.generative_models import FunctionDeclaration, Part, Tool, ToolConfig
 
+from semantic_kernel.connectors.ai.function_calling_utils import collect_parameter_schemas
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.connectors.ai.google.shared_utils import (
     FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE,
@@ -138,22 +139,26 @@ def format_tool_message(message: ChatMessageContent) -> list[Part]:
 
 def kernel_function_metadata_to_vertex_ai_function_call_format(metadata: KernelFunctionMetadata) -> FunctionDeclaration:
     """Convert the kernel function metadata to function calling format."""
-    properties: dict[str, Any] = {}
     visible_parameters = [p for p in metadata.parameters if p.include_in_function_choices]
-    if visible_parameters:
-        for param in visible_parameters:
-            if param.name is None:
-                continue
-            prop_schema = sanitize_schema_for_google_ai(param.schema_data) if param.schema_data else param.schema_data
-            properties[param.name] = prop_schema
+    properties, defs = collect_parameter_schemas(
+        (
+            param.name,
+            sanitize_schema_for_google_ai(param.schema_data) if param.schema_data else param.schema_data,
+        )
+        for param in visible_parameters
+        if param.name is not None
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in visible_parameters if p.is_required and p.name is not None],
+    }
+    if defs:
+        parameters["$defs"] = defs
     return FunctionDeclaration(
         name=metadata.custom_fully_qualified_name(GEMINI_FUNCTION_NAME_SEPARATOR),
         description=metadata.description or "",
-        parameters={
-            "type": "object",
-            "properties": properties,
-            "required": [p.name for p in visible_parameters if p.is_required and p.name is not None],
-        },
+        parameters=parameters,
     )
 
 

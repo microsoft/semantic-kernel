@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from google.genai.types import FinishReason, Part
 
+from semantic_kernel.connectors.ai.function_calling_utils import collect_parameter_schemas
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.connectors.ai.google.google_ai.google_ai_prompt_execution_settings import (
     GoogleAIChatPromptExecutionSettings,
@@ -163,17 +164,21 @@ def kernel_function_metadata_to_google_ai_function_call_format(metadata: KernelF
     parameters: dict[str, Any] | None = None
     visible_parameters = [p for p in metadata.parameters if p.include_in_function_choices]
     if visible_parameters:
-        properties = {}
-        for param in visible_parameters:
-            if param.name is None:
-                continue
-            prop_schema = sanitize_schema_for_google_ai(param.schema_data) if param.schema_data else param.schema_data
-            properties[param.name] = prop_schema
+        properties, defs = collect_parameter_schemas(
+            (
+                param.name,
+                sanitize_schema_for_google_ai(param.schema_data) if param.schema_data else param.schema_data,
+            )
+            for param in visible_parameters
+            if param.name is not None
+        )
         parameters = {
             "type": "object",
             "properties": properties,
             "required": [p.name for p in visible_parameters if p.is_required and p.name is not None],
         }
+        if defs:
+            parameters["$defs"] = defs
     return {
         "name": metadata.custom_fully_qualified_name(GEMINI_FUNCTION_NAME_SEPARATOR),
         "description": metadata.description or "",
