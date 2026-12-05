@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import HTTPStatusError, RequestError, Response
+from httpx import HTTPStatusError, Request, RequestError, Response
 
 from semantic_kernel.connectors.google_search import (
     GoogleSearch,
@@ -98,6 +98,20 @@ async def test_google_search_unexpected_error(google_search) -> None:
         with pytest.raises(ServiceInvalidRequestError) as exc:
             await google_search.search("query")
         assert "An unexpected error occurred while getting search results." in str(exc.value)
+
+
+async def test_google_search_sends_api_key_in_header(google_search) -> None:
+    """Test that the API key is sent in a header and kept out of the request URL."""
+    mock_get = AsyncMock(
+        return_value=Response(status_code=200, json={}, request=Request("GET", "https://www.googleapis.com"))
+    )
+    with patch("httpx.AsyncClient.get", new=mock_get):
+        await google_search.search("query")
+    url = mock_get.call_args.args[0]
+    headers = mock_get.call_args.kwargs["headers"]
+    assert "test_api_key" not in url
+    assert "key=" not in url
+    assert headers["x-goog-api-key"] == "test_api_key"
 
 
 async def test_get_text_search_results(google_search) -> None:
