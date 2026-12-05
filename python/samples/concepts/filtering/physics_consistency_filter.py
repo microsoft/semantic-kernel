@@ -25,12 +25,13 @@ To run: set OPENAI_API_KEY, then `python physics_consistency_filter.py`.
 
 import asyncio
 import logging
+import math
 
 from semantic_kernel import Kernel
 from semantic_kernel.connectors.ai import FunctionChoiceBehavior
 from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion, OpenAIChatPromptExecutionSettings
 from semantic_kernel.contents import ChatHistory
-from semantic_kernel.functions import FunctionResult, kernel_function
+from semantic_kernel.functions import FunctionResult, KernelArguments, kernel_function
 from semantic_kernel.filters import AutoFunctionInvocationContext, FilterTypes
 from semantic_kernel.prompt_template import PromptTemplateConfig
 
@@ -53,14 +54,36 @@ PHYSICS_RULES: list[tuple[str, str, object, str]] = [
 ]
 
 
+def _coerce_number(value) -> float | None:
+    """Normalize a value to a float if it is numeric (or a numeric string); None otherwise."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
 def _evaluate_arguments(arguments: dict) -> tuple[list[str], list[str]]:
     """Return (fatal_violations, marginal_anomalies) for the given arguments."""
     fatal, marginal = [], []
     for arg_name, value in arguments.items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
+        num = _coerce_number(value)
+        if num is None:
+            continue  # non-numeric values are left to the function's own validation
+        matched_rules = [r for r in PHYSICS_RULES if r[1] in arg_name.lower()]
+        if not matched_rules:
             continue
-        for rule_name, keyword, check, severity in PHYSICS_RULES:
-            if keyword in arg_name.lower() and not check(value):
+        if not math.isfinite(num):
+            # Non-finite values (inf/nan) are never physically meaningful.
+            fatal.append(f"non-finite-value: {arg_name}={value}")
+            continue
+        for rule_name, keyword, check, severity in matched_rules:
+            if not check(num):
                 (fatal if severity == "fatal" else marginal).append(f"{rule_name}: {arg_name}={value}")
     return fatal, marginal
 
@@ -156,8 +179,19 @@ async def main() -> None:
         arguments["chat_history"] = history
         arguments["user_input"] = user_input
         result = await kernel.invoke(chat_function, arguments=arguments)
-        print(f"Mosscap:> {result}")
-        history.add_assistant_message(str(result))
+        response_msg = result.value[0] if result.value else None
+        text = str(response_msg) if response_msg is not None else ""
+        if not text.strip() and response_msg is not None:
+            # VETO path: the reply carries the refusal as FunctionResultContent items,
+            # which str() does not render - collect the tool results explicitly.
+            parts = []
+            for item in response_msg.items:
+                fr = getattr(item, "result", None)
+                if fr is not None:
+                    parts.append(str(getattr(fr, "content", None) or fr))
+            text = "\n".join(parts)
+        print(f"Mosscap:> {text}")
+        history.add_assistant_message(response_msg)
 
 
 if __name__ == "__main__":
