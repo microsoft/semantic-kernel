@@ -290,12 +290,9 @@ class KernelFunction(KernelBaseModel):
                     current_span.set_attribute(TOOL_CALL_RESULT, result)
 
                 return function_context.result
-            except CancelledError as e:
+            except (CancelledError, Exception) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise
-            except Exception as e:
-                self._handle_exception(current_span, e, attributes)
-                raise e
             finally:
                 duration = time.perf_counter() - starting_time_stamp
                 self.invocation_duration_histogram.record(duration, attributes)
@@ -377,12 +374,9 @@ class KernelFunction(KernelBaseModel):
                     except Exception as e:
                         results.append(str(e))
                     current_span.set_attribute(TOOL_CALL_RESULT, json.dumps(results))
-            except CancelledError as e:
+            except (CancelledError, Exception) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise
-            except Exception as e:
-                self._handle_exception(current_span, e, attributes)
-                raise e
             finally:
                 duration = time.perf_counter() - starting_time_stamp
                 self.streaming_duration_histogram.record(duration, attributes)
