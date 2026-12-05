@@ -35,6 +35,12 @@ namespace Microsoft.SemanticKernel.Plugins.OpenApi;
 /// from bypassing this validation. Caller-provided HTTP clients must also be configured with
 /// <c>AllowAutoRedirect = false</c> to preserve this guarantee.
 /// </para>
+/// <para>
+/// On .NET Framework and other .NET Standard 2.0 consumers, HTTP connections cannot be bound
+/// to the addresses validated for a hostname. On those targets, requests to hostnames require
+/// a matching <see cref="AllowedBaseUrls"/> entry or <see cref="AllowPrivateNetworkAccess"/>
+/// set to <see langword="true"/>; otherwise <see cref="PlatformNotSupportedException"/> is thrown.
+/// </para>
 /// </remarks>
 [Experimental("SKEXP0040")]
 public class RestApiOperationServerUrlValidationOptions
