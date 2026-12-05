@@ -4,7 +4,7 @@ import logging
 import types
 from collections.abc import Callable
 from inspect import Parameter, Signature, getclosurevars, isasyncgenfunction, isclass, isgeneratorfunction, signature
-from typing import Annotated, Any, ForwardRef, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, ForwardRef, Literal, Union, get_args, get_origin, get_type_hints
 
 NoneType = type(None)
 logger = logging.getLogger(__name__)
@@ -150,6 +150,18 @@ def _is_nullable(annotation: Any) -> bool:
     return False
 
 
+def _has_unresolved_forward_reference(annotation: Any) -> bool:
+    if isinstance(annotation, (ForwardRef, str)):
+        return True
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return False
+    args = get_args(annotation)
+    if origin is Annotated:
+        return bool(args) and _has_unresolved_forward_reference(args[0])
+    return any(_has_unresolved_forward_reference(arg) for arg in args)
+
+
 def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
     """Process the signature of the function."""
     annotations = []
@@ -165,7 +177,7 @@ def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
             underlying_type = _get_underlying_type(annotation)
         else:
             underlying_type = annotation
-        parsed_annotation["type_object"] = underlying_type
+        parsed_annotation["type_object"] = None if _has_unresolved_forward_reference(annotation) else underlying_type
         parsed_annotation["is_nullable"] = _is_nullable(annotation)
         annotations.append(parsed_annotation)
 

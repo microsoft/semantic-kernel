@@ -5,7 +5,8 @@ from collections.abc import AsyncGenerator, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from importlib import import_module
-from typing import TYPE_CHECKING, Annotated, Any, Union
+from inspect import getclosurevars
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Union
 from unittest.mock import Mock, patch
 
 import pytest
@@ -1097,7 +1098,7 @@ async def test_function_invoke_resolves_closure_forward_reference(kernel: Kernel
     assert result.value == "closed"
 
 
-async def test_function_invoke_rejects_unresolvable_forward_reference(kernel: Kernel):
+async def test_function_invoke_passes_through_unresolvable_forward_reference(kernel: Kernel):
     invoked = False
 
     @kernel_function
@@ -1108,10 +1109,49 @@ async def test_function_invoke_rejects_unresolvable_forward_reference(kernel: Ke
 
     function = KernelFunction.from_method(pick, "test")
 
-    with pytest.raises(
-        FunctionExecutionException,
-        match=r"Parameter value is expected to be parsed to .* but is not\.",
-    ):
-        await function.invoke(kernel=kernel, arguments=KernelArguments(value=1))
+    result = await function.invoke(kernel=kernel, arguments=KernelArguments(value=1))
+
+    assert result.value == 1
+    assert invoked
+
+
+@pytest.mark.parametrize(("use_local", "expected"), [(True, "local"), (False, "1")])
+async def test_function_invoke_passes_through_factory_local_forward_reference(
+    kernel: Kernel, use_local: bool, expected: str
+):
+    def make_picker():
+        class LocalWidget:
+            def __init__(self, label: str) -> None:
+                self.label = label
+
+        @kernel_function
+        def pick(value: Union["LocalWidget", int]) -> str:
+            return value.label if hasattr(value, "label") else str(value)
+
+        return LocalWidget, pick
+
+    local_widget, pick = make_picker()
+    assert getclosurevars(pick).nonlocals == {}
+
+    function = KernelFunction.from_method(pick, "test")
+    value = local_widget("local") if use_local else 1
+    result = await function.invoke(kernel=kernel, arguments=KernelArguments(value=value))
+
+    assert result.value == expected
+
+
+async def test_function_invoke_still_validates_string_literal(kernel: Kernel):
+    invoked = False
+
+    @kernel_function
+    def pick(value: Literal["allowed"]) -> str:
+        nonlocal invoked
+        invoked = True
+        return value
+
+    function = KernelFunction.from_method(pick, "test")
+
+    with pytest.raises(FunctionExecutionException):
+        await function.invoke(kernel=kernel, arguments=KernelArguments(value="rejected"))
 
     assert not invoked
