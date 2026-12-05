@@ -82,6 +82,19 @@ TYPE_MAPPER_VECTOR: Final[dict[str, Datatype]] = {
     "default": Datatype.FLOAT32,
 }
 IN_MEMORY_STRING: Final[str] = ":memory:"
+# The containers that serialize to a JSON array, named as the model decorator records them once
+# the generic arguments and the module are dropped: ``list[str]``, ``typing.List[str]`` and
+# ``collections.abc.Sequence[str]`` all come down to one of these.
+ARRAY_CONTAINERS: Final[frozenset[str]] = frozenset({
+    "list",
+    "tuple",
+    "sequence",
+    "mutablesequence",
+    "set",
+    "frozenset",
+    "abstractset",
+    "mutableset",
+})
 
 
 @release_candidate
@@ -370,10 +383,17 @@ class QdrantCollection(
         return result.score
 
     def _is_array_field(self, key: str) -> bool:
-        """Return whether the model declares ``key`` as an array-valued field."""
+        """Return whether ``key`` is declared as an array, or has no type to go by.
+
+        ``IsEmpty`` matches an empty array as well as a missing field, so it is only
+        safe for a field that is known to hold a scalar.
+        """
         for field in self.definition.fields:
             if (field.storage_name or field.name) == key:
-                return (field.type_ or "").startswith(("list", "set", "tuple"))
+                # The decorator records the annotation as text, so keep the container and drop
+                # ``[...]`` and the module: ``typing.List[str]`` is ``list``, ``ColorSet`` stays itself.
+                container = str(field.type_ or "").partition("[")[0].rsplit(".", 1)[-1].lower()
+                return not container or container in ARRAY_CONTAINERS
         return True
 
     def _null_condition(self, key: str) -> IsNullCondition | IsEmptyCondition:

@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import ast
+import typing
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -8,7 +9,11 @@ from pytest import fixture, mark
 from qdrant_client.models import FieldCondition, Filter, IsEmptyCondition, IsNullCondition, PointStruct
 
 from semantic_kernel.connectors.qdrant import QdrantCollection
-from semantic_kernel.data.vector import VectorStoreField, vectorstoremodel
+from semantic_kernel.data.vector import (
+    VectorStoreCollectionDefinition,
+    VectorStoreField,
+    vectorstoremodel,
+)
 
 
 @vectorstoremodel
@@ -92,3 +97,74 @@ def test_lambda_parser_array_none_uses_is_null(filter_expr):
     assert len(conditions) == 1
     assert conditions[0].is_null.key == "labels"
     assert all(isinstance(condition, IsNullCondition) for condition in conditions)
+
+
+def _tagged_record_type(labels_type):
+    """A record like ``TaggedRecord`` whose ``labels`` annotation is ``labels_type`` as written."""
+
+    @vectorstoremodel
+    @dataclass
+    class TypedRecord:
+        id: Annotated[int, VectorStoreField("key")]
+        labels: Annotated[labels_type, VectorStoreField("data")] = None
+        vector: Annotated[list[float] | None, VectorStoreField("vector", dimensions=2)] = None
+
+    return TypedRecord
+
+
+@mark.parametrize(
+    "labels_type",
+    [list[str] | None, typing.Optional[typing.List[str]], typing.Optional[typing.Sequence[str]]],
+    ids=["list", "typing.List", "typing.Sequence"],
+)
+async def test_local_null_filter_array_annotations(labels_type):
+    # typing.List[str] and typing.Sequence[str] are recorded with their typing prefix.
+    record_type = _tagged_record_type(labels_type)
+    async with QdrantCollection(record_type=record_type, collection_name="test", location=":memory:") as collection:
+        await collection.ensure_collection_exists()
+        await collection.upsert([
+            record_type(1, ["warm"], [1.0, 0.2]),
+            record_type(2, None, [0.0, 1.0]),
+            record_type(3, [], [1.0, 1.0]),
+        ])
+        results = await collection.search(vector=[1.0, 1.0], filter="lambda x: x.labels == None")
+        none_ids = sorted([r.record.id async for r in results.results])
+        results = await collection.search(vector=[1.0, 1.0], filter="lambda x: x.labels != None")
+        not_none_ids = sorted([r.record.id async for r in results.results])
+
+    # An empty list is a value, so only the explicit null matches.
+    assert none_ids == [2]
+    assert not_none_ids == [1, 3]
+
+
+@mark.parametrize(
+    ("field_type", "expected"),
+    [
+        ("str", False),
+        ("int", False),
+        ("dict[str, int]", False),
+        ("ColorSet", False),
+        ("list[str]", True),
+        ("tuple[int, ...]", True),
+        ("typing.List[str]", True),
+        ("typing.Sequence[str]", True),
+        ("collections.abc.MutableSequence[str]", True),
+        ("set[str]", True),
+        ("typing.AbstractSet[str]", True),
+        (None, True),
+    ],
+)
+def test_is_array_field_reads_the_outer_container(field_type, expected):
+    # A hand-built definition: without a type the field may be an array, so it counts as one.
+    definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="int"),
+            VectorStoreField("data", name="opt", type=field_type),
+        ],
+        collection_name="test",
+    )
+    collection = QdrantCollection(record_type=dict, collection_name="test", location=":memory:", definition=definition)
+
+    assert collection._is_array_field("opt") is expected
+    assert isinstance(collection._null_condition("opt"), IsNullCondition if expected else IsEmptyCondition)
+    assert collection._is_array_field("unknown") is True
