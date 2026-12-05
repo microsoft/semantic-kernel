@@ -266,3 +266,23 @@ def test_sanitize_schema_chosen_variant_keeps_own_description():
     result = sanitize_schema_for_google_ai(schema)
     assert result["description"] == "inner desc"
     assert result["nullable"] is True
+
+
+def test_sanitize_schema_walks_defs():
+    """Sanitization should recurse into $defs entries for recursive models."""
+    schema = {
+        "$ref": "#/$defs/TreeNode",
+        "$defs": {
+            "TreeNode": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": ["string", "null"]},
+                    "parent": {"anyOf": [{"$ref": "#/$defs/TreeNode"}, {"type": "null"}]},
+                },
+            }
+        },
+    }
+    result = sanitize_schema_for_google_ai(schema)
+    node_props = result["$defs"]["TreeNode"]["properties"]
+    assert node_props["label"] == {"type": "string", "nullable": True}
+    assert node_props["parent"] == {"$ref": "#/$defs/TreeNode", "nullable": True}

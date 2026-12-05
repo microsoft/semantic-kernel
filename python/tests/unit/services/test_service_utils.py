@@ -583,3 +583,63 @@ def test_function_call_format_renames_colliding_defs_across_parameters():
     assert set(parameters["$defs"]["Node"]["properties"]) == {"alpha", "next"}
     assert set(parameters["$defs"]["Node2"]["properties"]) == {"beta", "next"}
     _assert_all_refs_resolve(parameters)
+
+
+def test_function_call_format_renames_mutually_recursive_colliding_defs_across_parameters():
+    """Mutually recursive same-named classes across two modules must both be renamed
+    when rewriting one definition causes a previously identical sibling definition to
+    diverge.
+    """
+    pkg_x = types.ModuleType("pkg_x")
+    pkg_y = types.ModuleType("pkg_y")
+    sys.modules["pkg_x"] = pkg_x
+    sys.modules["pkg_y"] = pkg_y
+    try:
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Tag(KernelBaseModel):\n"
+            "    owner: Optional['Tree'] = None\n"
+            "    sub: Optional['Tag'] = None\n\n"
+            "class Tree(KernelBaseModel):\n"
+            "    tag: Optional['Tag'] = None\n"
+            "    alpha: int\n"
+            "    kids: list['Tree']\n",
+            pkg_x.__dict__,
+        )
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Tag(KernelBaseModel):\n"
+            "    owner: Optional['Tree'] = None\n"
+            "    sub: Optional['Tag'] = None\n\n"
+            "class Tree(KernelBaseModel):\n"
+            "    tag: Optional['Tag'] = None\n"
+            "    beta: int\n"
+            "    kids: list['Tree']\n",
+            pkg_y.__dict__,
+        )
+        metadata = KernelFunctionMetadata(
+            name="two_trees",
+            description="Compare two tagged trees.",
+            is_prompt=False,
+            parameters=[
+                KernelParameterMetadata(name="a", type_object=pkg_x.Tree, is_required=True),
+                KernelParameterMetadata(name="b", type_object=pkg_y.Tree, is_required=True),
+            ],
+        )
+    finally:
+        del sys.modules["pkg_x"]
+        del sys.modules["pkg_y"]
+
+    tool = kernel_function_metadata_to_function_call_format(metadata)
+    parameters = tool["function"]["parameters"]
+
+    assert set(parameters["$defs"]) == {"Tag", "Tag2", "Tree", "Tree2"}
+    assert parameters["properties"]["a"] == {"$ref": "#/$defs/Tree"}
+    assert parameters["properties"]["b"] == {"$ref": "#/$defs/Tree2"}
+    assert set(parameters["$defs"]["Tree"]["properties"]) == {"tag", "alpha", "kids"}
+    assert set(parameters["$defs"]["Tree2"]["properties"]) == {"tag", "beta", "kids"}
+    assert "#/$defs/Tree" in _collect_refs(parameters["$defs"]["Tag"])
+    assert "#/$defs/Tree2" not in _collect_refs(parameters["$defs"]["Tag"])
+    assert "#/$defs/Tree2" in _collect_refs(parameters["$defs"]["Tag2"])
+    assert "#/$defs/Tree" not in _collect_refs(parameters["$defs"]["Tag2"])
+    _assert_all_refs_resolve(parameters)

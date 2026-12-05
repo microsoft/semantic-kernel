@@ -87,16 +87,20 @@ def collect_parameter_schemas(
         schema = deepcopy(schema)
         param_defs = schema.get("$defs")
         if isinstance(param_defs, dict):
-            for def_name, definition in list(param_defs.items()):
-                if def_name in defs and defs[def_name] != definition:
-                    taken = set(defs) | (set(param_defs) - {def_name})
-                    new_name = def_name
-                    suffix = 2
-                    while new_name in taken:
-                        new_name = f"{def_name}{suffix}"
-                        suffix += 1
-                    _rewrite_def_refs(schema, def_name, new_name)
-                    param_defs[new_name] = param_defs.pop(def_name)
+            renamed = True
+            while renamed:
+                renamed = False
+                for def_name in list(param_defs):
+                    if def_name in defs and defs[def_name] != param_defs[def_name]:
+                        taken = set(defs) | (set(param_defs) - {def_name})
+                        new_name = def_name
+                        suffix = 2
+                        while new_name in taken:
+                            new_name = f"{def_name}{suffix}"
+                            suffix += 1
+                        _rewrite_def_refs(schema, def_name, new_name)
+                        param_defs[new_name] = param_defs.pop(def_name)
+                        renamed = True
             defs.update(param_defs)
             schema.pop("$defs", None)
         properties[name] = schema
