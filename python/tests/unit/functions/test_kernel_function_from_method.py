@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from unittest.mock import Mock, patch
 
 import pytest
+from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import StatusCode
 
 from semantic_kernel.connectors.ai.open_ai.services.open_ai_chat_completion import OpenAIChatCompletion
@@ -395,6 +396,60 @@ async def test_invoke_failure_records_exception_with_sensitive_diagnostics(kerne
     assert secret not in "\n".join(messages)
     span.record_exception.assert_called_once_with(exc_info.value)
     span.set_status.assert_called_once_with(StatusCode.ERROR, description=secret)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("sensitive", [False, True])
+async def test_invoke_cancellation_marks_span_error_and_reraises(
+    kernel: Kernel, caplog, streaming: bool, sensitive: bool
+):
+    if streaming:
+
+        @kernel_function
+        async def cancelled_fn() -> AsyncGenerator[str, None]:
+            yield "partial"
+            raise CancelledError("cancelled mid-stream")
+
+    else:
+
+        @kernel_function
+        async def cancelled_fn() -> str:
+            raise CancelledError("cancelled mid-call")
+
+    native_function = KernelFunction.from_method(method=cancelled_fn, plugin_name="MockPlugin")
+    span = Mock()
+
+    with (
+        patch.object(
+            kernel_function_module.tracer,
+            "start_as_current_span",
+            return_value=nullcontext(span),
+        ),
+        patch.object(
+            kernel_function_module.function_tracer,
+            "are_sensitive_events_enabled",
+            return_value=sensitive,
+        ),
+        caplog.at_level(logging.ERROR, logger="semantic_kernel.functions.kernel_function"),
+        pytest.raises(CancelledError) as exc_info,
+    ):
+        if streaming:
+            async for _ in native_function.invoke_stream(kernel=kernel):
+                pass
+        else:
+            await native_function.invoke(kernel=kernel)
+
+    messages = [
+        record.getMessage() for record in caplog.records if record.name == "semantic_kernel.functions.kernel_function"
+    ]
+    assert "Function failed. Error type: CancelledError." in messages
+    span.set_attribute.assert_any_call(ERROR_TYPE, "CancelledError")
+    if sensitive:
+        span.record_exception.assert_called_once_with(exc_info.value)
+        span.set_status.assert_called_once_with(StatusCode.ERROR, description=str(exc_info.value))
+    else:
+        span.record_exception.assert_not_called()
+        span.set_status.assert_called_once_with(StatusCode.ERROR)
 
 
 async def test_invoke_async(kernel: Kernel):
