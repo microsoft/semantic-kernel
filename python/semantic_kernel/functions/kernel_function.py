@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import asyncio
 import json
 import logging
 import time
@@ -289,7 +290,7 @@ class KernelFunction(KernelBaseModel):
                     current_span.set_attribute(TOOL_CALL_RESULT, result)
 
                 return function_context.result
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
             finally:
@@ -373,7 +374,7 @@ class KernelFunction(KernelBaseModel):
                     except Exception as e:
                         results.append(str(e))
                     current_span.set_attribute(TOOL_CALL_RESULT, json.dumps(results))
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
             finally:
@@ -396,12 +397,12 @@ class KernelFunction(KernelBaseModel):
             cop.metadata.plugin_name = plugin_name
         return cop
 
-    def _handle_exception(self, current_span: trace.Span, exception: Exception, attributes: dict[str, str]) -> None:
+    def _handle_exception(self, current_span: trace.Span, exception: BaseException, attributes: dict[str, str]) -> None:
         """Handle the exception.
 
         Args:
             current_span (trace.Span): The current span.
-            exception (Exception): The exception.
+            exception (BaseException): The exception.
             attributes (Attributes): The attributes to be modified.
         """
         error_type = type(exception).__name__
