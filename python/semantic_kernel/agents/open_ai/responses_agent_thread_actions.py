@@ -166,7 +166,7 @@ class ResponsesAgentThreadActions:
             temperature=temperature,
             text=text,
             top_p=top_p,
-            truncation_message_count=truncation,
+            truncation=truncation,
         )
 
         response_options = {k: v for k, v in response_options.items() if v is not None}
@@ -369,7 +369,7 @@ class ResponsesAgentThreadActions:
             temperature=temperature,
             text=text,
             top_p=top_p,
-            truncation_message_count=truncation,
+            truncation=truncation,
         )
 
         response_options = {k: v for k, v in response_options.items() if v is not None}
@@ -1186,6 +1186,7 @@ class ResponsesAgentThreadActions:
             "top_p": merged.get("top_p"),
             "temperature": merged.get("temperature"),
             "truncation": truncation,  # auto or disabled
+            "include": merged.get("include"),
             "metadata": merged.get("metadata"),
             "max_output_tokens": max_output_tokens,
             "parallel_tool_calls": parallel_tool_calls,
