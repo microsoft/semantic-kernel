@@ -573,11 +573,22 @@ class MCPPluginBase:
 
     async def load_prompts(self):
         """Load prompts from the MCP server."""
+        prompts: list[types.Prompt] = []
         try:
-            prompt_list = await self.session.list_prompts()
+            cursors: set[str] = set()
+            params: types.PaginatedRequestParams | None = None
+            # A missing nextCursor marks the last page; stop on a repeated cursor too.
+            while True:
+                prompt_list = await self.session.list_prompts(params=params)
+                prompts.extend(prompt_list.prompts)
+                cursor = prompt_list.nextCursor
+                if not cursor or cursor in cursors:
+                    break
+                cursors.add(cursor)
+                params = types.PaginatedRequestParams(cursor=cursor)
         except Exception:
-            prompt_list = None
-        for prompt in prompt_list.prompts if prompt_list else []:
+            pass
+        for prompt in prompts:
             local_name = _normalize_mcp_name(prompt.name)
             if self._is_mcp_local_name_taken("prompt", prompt.name, local_name):
                 continue
@@ -592,12 +603,23 @@ class MCPPluginBase:
 
     async def load_tools(self):
         """Load tools from the MCP server."""
+        tools: list[types.Tool] = []
         try:
-            tool_list = await self.session.list_tools()
+            cursors: set[str] = set()
+            params: types.PaginatedRequestParams | None = None
+            # A missing nextCursor marks the last page; stop on a repeated cursor too.
+            while True:
+                tool_list = await self.session.list_tools(params=params)
+                tools.extend(tool_list.tools)
+                cursor = tool_list.nextCursor
+                if not cursor or cursor in cursors:
+                    break
+                cursors.add(cursor)
+                params = types.PaginatedRequestParams(cursor=cursor)
         except Exception:
-            tool_list = None
+            pass
         # Create methods with the kernel_function decorator for each tool
-        for tool in tool_list.tools if tool_list else []:
+        for tool in tools:
             local_name = _normalize_mcp_name(tool.name)
             if self._is_mcp_local_name_taken("tool", tool.name, local_name):
                 continue

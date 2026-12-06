@@ -232,6 +232,45 @@ async def test_mcp_tool_and_prompt_names_can_reload_existing_mcp_functions():
     assert plugin.safe_prompt.__kernel_function_description__ == "second prompt"
 
 
+async def test_mcp_tools_and_prompts_are_loaded_from_all_pages():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor="tools-2"),
+        ListToolsResult(tools=[Tool(name="tool_2", inputSchema={})]),
+    ]
+    session.list_prompts.side_effect = [
+        types.ListPromptsResult(prompts=[types.Prompt(name="prompt_1", arguments=[])], nextCursor="prompts-2"),
+        types.ListPromptsResult(prompts=[types.Prompt(name="prompt_2", arguments=[])]),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+    await plugin.load_prompts()
+
+    assert hasattr(plugin, "tool_1")
+    assert hasattr(plugin, "tool_2")
+    assert hasattr(plugin, "prompt_1")
+    assert hasattr(plugin, "prompt_2")
+    assert session.list_tools.await_args_list[1].kwargs["params"].cursor == "tools-2"
+    assert session.list_prompts.await_args_list[1].kwargs["params"].cursor == "prompts-2"
+
+
+async def test_mcp_tool_pagination_stops_on_repeated_cursor():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor="same"),
+        ListToolsResult(tools=[Tool(name="tool_2", inputSchema={})], nextCursor="same"),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+
+    assert session.list_tools.await_count == 2
+    assert hasattr(plugin, "tool_2")
+
+
 async def test_mcp_plugin_failed_get_session():
     with (
         patch("semantic_kernel.connectors.mcp.stdio_client") as mock_stdio_client,
