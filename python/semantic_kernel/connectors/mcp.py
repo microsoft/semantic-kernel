@@ -227,6 +227,33 @@ def _normalize_mcp_name(name: str) -> str:
 # region: MCP Plugin
 
 
+# Same page cap as the MCP TypeScript SDK (listMaxPages).
+MCP_LIST_MAX_PAGES = 64
+
+
+async def _list_all_pages(session: Any, method: str, items_field: str) -> list[Any]:
+    """Collect the items of every page of an MCP list method, following nextCursor until it is missing."""
+    items: list[Any] = []
+    cursors: set[str] = set()
+    params: types.PaginatedRequestParams | None = None
+    try:
+        for _ in range(MCP_LIST_MAX_PAGES):
+            result = await getattr(session, method)(params=params)
+            items.extend(getattr(result, items_field))
+            cursor = result.nextCursor
+            if cursor is None or cursor in cursors:
+                return items
+            cursors.add(cursor)
+            params = types.PaginatedRequestParams(cursor=cursor)
+        logger.warning("Stopped loading MCP %s after %d pages.", items_field, MCP_LIST_MAX_PAGES)
+    except Exception:
+        if params is not None:
+            logger.warning(
+                "Failed to load a page of MCP %s; keeping the %d loaded so far.", items_field, len(items), exc_info=True
+            )
+    return items
+
+
 @experimental
 class MCPPluginBase:
     """MCP Plugin Base."""
@@ -573,22 +600,7 @@ class MCPPluginBase:
 
     async def load_prompts(self):
         """Load prompts from the MCP server."""
-        prompts: list[types.Prompt] = []
-        try:
-            cursors: set[str] = set()
-            params: types.PaginatedRequestParams | None = None
-            # A missing nextCursor marks the last page; stop on a repeated cursor too.
-            while True:
-                prompt_list = await self.session.list_prompts(params=params)
-                prompts.extend(prompt_list.prompts)
-                cursor = prompt_list.nextCursor
-                if not cursor or cursor in cursors:
-                    break
-                cursors.add(cursor)
-                params = types.PaginatedRequestParams(cursor=cursor)
-        except Exception:
-            pass
-        for prompt in prompts:
+        for prompt in await _list_all_pages(self.session, "list_prompts", "prompts"):
             local_name = _normalize_mcp_name(prompt.name)
             if self._is_mcp_local_name_taken("prompt", prompt.name, local_name):
                 continue
@@ -603,23 +615,8 @@ class MCPPluginBase:
 
     async def load_tools(self):
         """Load tools from the MCP server."""
-        tools: list[types.Tool] = []
-        try:
-            cursors: set[str] = set()
-            params: types.PaginatedRequestParams | None = None
-            # A missing nextCursor marks the last page; stop on a repeated cursor too.
-            while True:
-                tool_list = await self.session.list_tools(params=params)
-                tools.extend(tool_list.tools)
-                cursor = tool_list.nextCursor
-                if not cursor or cursor in cursors:
-                    break
-                cursors.add(cursor)
-                params = types.PaginatedRequestParams(cursor=cursor)
-        except Exception:
-            pass
         # Create methods with the kernel_function decorator for each tool
-        for tool in tools:
+        for tool in await _list_all_pages(self.session, "list_tools", "tools"):
             local_name = _normalize_mcp_name(tool.name)
             if self._is_mcp_local_name_taken("tool", tool.name, local_name):
                 continue
