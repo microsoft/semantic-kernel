@@ -339,6 +339,48 @@ async def test_search_filter(collection, mock_search):
     )
 
 
+async def test_search_filter_eq_none(collection, mock_search):
+    # lambda x: x.content == None must use FieldCondition(is_null=True), not MatchValue(value=None)
+    results = await collection.search(
+        vector=[1.0, 2.0, 3.0],
+        include_vectors=False,
+        filter=lambda x: x.content == None,  # noqa: E711
+    )
+    async for _ in results.results:
+        break
+
+    mock_search.assert_called_with(
+        collection_name="test",
+        query=[1.0, 2.0, 3.0],
+        using="vector",
+        query_filter=Filter(must=[FieldCondition(key="content", is_null=True)]),
+        with_vectors=False,
+        limit=3,
+        offset=0,
+    )
+
+
+async def test_search_filter_ne_none(collection, mock_search):
+    # lambda x: x.content != None must use FieldCondition(is_null=False), not must_not MatchValue(value=None)
+    results = await collection.search(
+        vector=[1.0, 2.0, 3.0],
+        include_vectors=False,
+        filter=lambda x: x.content != None,  # noqa: E711
+    )
+    async for _ in results.results:
+        break
+
+    mock_search.assert_called_with(
+        collection_name="test",
+        query=[1.0, 2.0, 3.0],
+        using="vector",
+        query_filter=Filter(must=[FieldCondition(key="content", is_null=False)]),
+        with_vectors=False,
+        limit=3,
+        offset=0,
+    )
+
+
 async def test_search_fail(collection):
     with raises(VectorSearchExecutionException, match="Search requires a vector."):
         await collection.search(include_vectors=False)
