@@ -2,7 +2,7 @@
 
 import json
 from enum import Enum
-from typing import Annotated, Any, ClassVar, Literal, Optional, Union
+from typing import Annotated, Any, ClassVar, FrozenSet, Literal, Optional, Union
 from unittest.mock import Mock
 
 import pytest
@@ -238,6 +238,12 @@ def test_build_frozenset():
     assert schema == {"type": "array", "items": {"type": "integer"}}
     assert KernelJsonSchemaBuilder.build(frozenset) == {"type": "array"}
     assert KernelJsonSchemaBuilder.build("frozenset") == {"type": "array"}
+    # The bare typing alias has no __args__; it must still be an array, not object
+    assert KernelJsonSchemaBuilder.build(FrozenSet) == {"type": "array"}
+    assert KernelJsonSchemaBuilder.build(FrozenSet[int]) == {
+        "type": "array",
+        "items": {"type": "integer"},
+    }
 
 
 def test_build_tuple():
