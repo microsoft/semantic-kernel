@@ -4,7 +4,15 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from pybars import Compiler, PybarsError
+try:
+    from pybars import Compiler, PybarsError
+
+    _pybars_ready = True
+except ImportError:
+    _pybars_ready = False
+    Compiler = None  # type: ignore[assignment,misc]
+    PybarsError = Exception  # type: ignore[assignment,misc]
+
 from pydantic import PrivateAttr, field_validator
 
 from semantic_kernel.exceptions import HandlebarsTemplateRenderException, HandlebarsTemplateSyntaxError
@@ -52,6 +60,11 @@ class HandlebarsPromptTemplate(PromptTemplateBase):
 
     def model_post_init(self, __context: Any) -> None:
         """Post init model."""
+        if not _pybars_ready:
+            raise ImportError(
+                "pybars4 is required for Handlebars template support. "
+                "Install it with: pip install 'semantic-kernel[handlebars]'"
+            )
         if not self.prompt_template_config.template:
             self._template_compiler = None
             return
