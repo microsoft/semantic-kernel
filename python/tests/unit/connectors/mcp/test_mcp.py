@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from typing import Annotated
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1022,3 +1023,36 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_server_rejects_client_supplied_hidden_parameter():
+    calls: list[str] = []
+
+    class TestPlugin:
+        @kernel_function
+        def echo(
+            self,
+            value: str,
+            scope: Annotated[str, "Host supplied", {"include_in_function_choices": False}] = "default",
+        ) -> str:
+            calls.append(scope)
+            return f"{value}:{scope}"
+
+    kernel = Kernel()
+    kernel.add_plugin(TestPlugin(), plugin_name="test")
+    server = kernel.as_mcp_server()
+
+    async with create_connected_server_and_client_session(server) as client:
+        tools = (await client.list_tools()).tools
+        echo_tool = next(tool for tool in tools if tool.name == "test-echo")
+        assert set(echo_tool.inputSchema["properties"].keys()) == {"value"}
+
+        ok_result = await client.call_tool("test-echo", {"value": "visible"})
+        assert not ok_result.isError
+        assert ok_result.content == [types.TextContent(type="text", text="visible:default")]
+        assert calls == ["default"]
+
+        calls.clear()
+        err_result = await client.call_tool("test-echo", {"value": "visible", "scope": "attacker-override"})
+        assert err_result.isError
+        assert calls == []

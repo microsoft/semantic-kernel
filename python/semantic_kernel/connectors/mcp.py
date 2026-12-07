@@ -1280,8 +1280,31 @@ def create_mcp_server_from_kernel(
 
     async def _call_kernel_function(function_name: str, arguments: Any) -> FunctionResult | None:
         function = functions_to_expose[function_name]
+        if arguments is not None and not isinstance(arguments, dict):
+            raise McpError(
+                error=types.ErrorData(
+                    code=types.INVALID_PARAMS,
+                    message="Tool arguments must be a JSON object.",
+                )
+            )
+        safe_arguments = dict(arguments or {})
 
-        arguments["server"] = server
-        return await function.invoke(kernel=kernel, **arguments)
+        # Parameters hidden from the client (include_in_function_choices=False) can only be set by the host.
+        model_param_names = {
+            param.name
+            for param in function.parameters
+            if param.name and param.schema_data and param.include_in_function_choices
+        }
+        unexpected_params = set(safe_arguments) - model_param_names
+        if unexpected_params:
+            raise McpError(
+                error=types.ErrorData(
+                    code=types.INVALID_PARAMS,
+                    message=f"Received unexpected argument(s): {sorted(unexpected_params)}.",
+                )
+            )
+
+        safe_arguments["server"] = server
+        return await function.invoke(kernel=kernel, **safe_arguments)
 
     return server
