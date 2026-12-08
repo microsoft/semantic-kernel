@@ -468,9 +468,6 @@ ENV/
 # Python dist
 dist/
 
-# Python sample dependencies are defined in their manifests.
-/python/samples/**/uv.lock
-
 # Peristant storage
 data/qdrant
 data/chatstore*
