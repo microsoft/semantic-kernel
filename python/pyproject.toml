@@ -41,7 +41,7 @@ dependencies = [
     "openai >= 2.0.0",
     # openapi and swagger
     "openapi_core >= 0.18,<0.20",
-    "websockets >= 13, < 17",
+    "websockets >= 13, < 18",
     "aiortc>=1.9.0",
     # OpenTelemetry
     "opentelemetry-api ~= 1.24",
@@ -52,7 +52,7 @@ dependencies = [
     "jinja2 ~= 3.1",
     "nest-asyncio2 >= 1.7.4,< 2",
     "scipy>=1.15.1",
-    "websockets >= 13, < 17",
+    "websockets >= 13, < 18",
     "aiortc>=1.9.0",
     # Protobuf
     # explicit typing extensions
@@ -89,7 +89,7 @@ faiss = [
 ]
 google = [
     "google-cloud-aiplatform>=1.114,<1.134",
-    "google-genai >= 1.51,< 2.30"
+    "google-genai >= 1.51,< 3.1"
 ]
 hugging_face = [
     "transformers[torch] >= 5.5.0,< 6.0",
@@ -100,7 +100,7 @@ mcp = [
     "mcp>=1.8,<2.0",
 ]
 milvus = [
-    "pymilvus >= 2.3,< 2.7",
+    "pymilvus >= 2.3,< 3.1",
     "milvus >= 2.3,<2.3.8; platform_system != 'Windows'"
 ]
 mistralai = [
@@ -124,7 +124,7 @@ oracledb = [
     "oracledb >= 3.4.1"
 ]
 pandas = [
-    "pandas ~= 2.2"
+    "pandas >= 2.2,< 4.0"
 ]
 pinecone = [
     "pinecone[asyncio, grpc] ~= 7.0; sys_platform == 'darwin' or sys_platform == 'linux'",
@@ -142,7 +142,7 @@ redis = [
     "redisvl ~= 0.4"
 ]
 realtime = [
-    "websockets >= 13, < 17",
+    "websockets >= 13, < 18",
     "aiortc>=1.9.0",
 ]
 sql = [
