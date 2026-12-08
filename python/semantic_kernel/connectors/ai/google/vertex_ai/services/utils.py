@@ -90,9 +90,12 @@ def format_assistant_message(message: ChatMessageContent) -> list[Part]:
             if item.text:
                 parts.append(Part.from_text(item.text))
         elif isinstance(item, FunctionCallContent):
+            # Use the same name as the function declaration and the function response, not the kernel's
+            # fully qualified name, so the call in the history matches the declared tool.
+            gemini_function_name = item.custom_fully_qualified_name(GEMINI_FUNCTION_NAME_SEPARATOR)
             part_dict: dict[str, Any] = {
                 "function_call": {
-                    "name": item.name,  # type: ignore[arg-type]
+                    "name": gemini_function_name,
                     "args": json.loads(item.arguments) if isinstance(item.arguments, str) else item.arguments,
                 }
             }

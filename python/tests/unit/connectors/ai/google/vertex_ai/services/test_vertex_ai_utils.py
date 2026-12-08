@@ -7,6 +7,7 @@ from vertexai.generative_models import FunctionDeclaration, Part
 from semantic_kernel.connectors.ai.google.vertex_ai.services.utils import (
     finish_reason_from_vertex_ai_to_semantic_kernel,
     format_assistant_message,
+    format_tool_message,
     format_user_message,
     kernel_function_metadata_to_vertex_ai_function_call_format,
 )
@@ -221,3 +222,18 @@ def test_vertex_ai_function_call_format_skips_params_excluded_from_function_choi
     schema = type(result).to_dict(result)["parameters"]
     assert list(schema["properties"]) == ["query"]
     assert schema["required"] == ["query"]
+
+
+def test_format_assistant_message_uses_gemini_name_for_plugin_function() -> None:
+    """The function call in the history must use the declared name, like the function response."""
+    metadata = KernelFunctionMetadata(name="get_weather", plugin_name="weather", is_prompt=False, parameters=[])
+    declared_name = kernel_function_metadata_to_vertex_ai_function_call_format(metadata).to_dict()["name"]
+    function_call = FunctionCallContent(id="get_weather_0", name="weather-get_weather", arguments={})
+    function_result = FunctionResultContent.from_function_call_content_and_result(function_call, "sunny")
+
+    formatted_call = format_assistant_message(ChatMessageContent(role=AuthorRole.ASSISTANT, items=[function_call]))
+    formatted_result = format_tool_message(function_result.to_chat_message_content())
+
+    assert declared_name == "weather__get_weather"
+    assert formatted_call[0].function_call.name == declared_name
+    assert formatted_result[0].function_response.name == declared_name
