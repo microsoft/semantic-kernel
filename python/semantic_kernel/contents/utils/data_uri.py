@@ -69,14 +69,18 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         args: dict[str, Any] = {}
         if data_bytes is not None:
             args["data_bytes"] = data_bytes
+            if data_format is None:
+                args["data_format"] = "base64"
         if data_array is not None:
             args["data_array"] = data_array
+            if data_format is None:
+                args["data_format"] = "base64"
 
         if mime_type is not None:
             args["mime_type"] = mime_type
         if parameters is not None:
             args["parameters"] = parameters
-        if data_format is not None:
+        if data_format is not None and data_bytes is None and data_array is None:
             args["data_format"] = data_format
 
         if data_str is not None and not data_bytes:
@@ -96,6 +100,8 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         match value:
             case ndarray():
                 self.data_array = value
+                if not self.data_format:
+                    self.data_format = "base64"
             case str():
                 if self.data_format and self.data_format.lower() == "base64":
                     self.data_bytes = base64.b64decode(value, validate=True)
@@ -103,6 +109,8 @@ class DataUri(KernelBaseModel, validate_assignment=True):
                     self.data_bytes = value.encode("utf-8")
             case _:
                 self.data_bytes = value
+                if not self.data_format:
+                    self.data_format = "base64"
 
     @field_validator("parameters", mode="before")
     def _validate_parameters(cls, value: list[str] | dict[str, str] | None) -> dict[str, str]:
