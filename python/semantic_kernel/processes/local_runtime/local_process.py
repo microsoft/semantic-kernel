@@ -87,9 +87,15 @@ class LocalProcess(LocalStep):
             keep_alive: Indicates if the process should wait for external events after it's finished processing.
         """
         self.ensure_initialized()
-        self.process_task = asyncio.create_task(
-            self.internal_execute(max_supersteps=self.max_supersteps, keep_alive=keep_alive)
-        )
+        registered = asyncio.Event()
+
+        async def execute() -> None:
+            # Eager task factories can start the coroutine before create_task returns.
+            await registered.wait()
+            await self.internal_execute(max_supersteps=self.max_supersteps, keep_alive=keep_alive)
+
+        self.process_task = asyncio.create_task(execute())
+        registered.set()
 
     async def run_once(self, process_event: KernelProcessEvent):
         """Starts the process with an initial event and waits for it to finish.
@@ -120,10 +126,15 @@ class LocalProcess(LocalStep):
         pass
 
     async def send_message(self, process_event: KernelProcessEvent):
-        """Sends a message to the process."""
+        """Queues an event, running the process again if the previous run completed successfully."""
         if process_event is None:
             raise ProcessEventUndefinedException("The process event must be specified.")
-        self.external_event_queue.put(process_event)
+
+        task = self.process_task
+        if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+            await self.run_once(process_event)
+        else:
+            self.external_event_queue.put(process_event)
 
     async def get_process_info(self) -> "KernelProcess":
         """Gets the process information."""
