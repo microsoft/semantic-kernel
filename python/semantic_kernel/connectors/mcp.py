@@ -291,8 +291,11 @@ class MCPPluginBase:
     async def connect(self) -> None:
         """Connect to the MCP server."""
         ready_event = asyncio.Event()
+        # Create the stop event before starting the task so that a close() during the
+        # handshake signals it instead of losing the request.
+        self._stop_event = asyncio.Event()
         try:
-            self._current_task = asyncio.create_task(self._inner_connect(ready_event))
+            self._current_task = asyncio.create_task(self._inner_connect(ready_event, self._stop_event))
             await ready_event.wait()
             if self._current_task.done():
                 await self._current_task
@@ -314,11 +317,17 @@ class MCPPluginBase:
             if self._current_task:
                 # After the signal, wait for the task to close the exit stack.
                 await self._current_task
+        except asyncio.CancelledError:
+            # The handshake task was cancelled: the exit stack still needs to be closed.
+            with suppress(Exception):
+                await self._exit_stack.aclose()
+            raise
         finally:
             self._current_task = None
             self.session = None
+            self._stop_event = None
 
-    async def _inner_connect(self, ready_event: asyncio.Event) -> None:
+    async def _inner_connect(self, ready_event: asyncio.Event, stop_event: asyncio.Event) -> None:
         try:
             if not self.session:
                 try:
@@ -382,9 +391,8 @@ class MCPPluginBase:
             raise
         # Setting up is complete, will now signal the main loop that we are ready
         ready_event.set()
-        # Create a stop event to signal the exit stack to close
-        self._stop_event = asyncio.Event()
-        await self._stop_event.wait()
+        # Wait for the stop event created by connect() to signal the exit stack to close.
+        await stop_event.wait()
         try:
             await self._exit_stack.aclose()
         except Exception as e:
