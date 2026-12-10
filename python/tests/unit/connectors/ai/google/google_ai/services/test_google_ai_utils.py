@@ -1,11 +1,14 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import base64
+
 import pytest
 from google.genai.types import FinishReason, GenerateContentResponse, GenerateContentResponseUsageMetadata, Part
 
 from semantic_kernel.connectors.ai.google.google_ai.services.utils import (
     finish_reason_from_google_ai_to_semantic_kernel,
     format_assistant_message,
+    format_tool_message,
     format_user_message,
     get_completion_token_count,
     kernel_function_metadata_to_google_ai_function_call_format,
@@ -177,6 +180,46 @@ def test_format_assistant_message_without_thought_signature() -> None:
     assert formatted[0].function_call.name == "test_function"
     assert formatted[0].function_call.args == {"arg1": "value1"}
     assert not getattr(formatted[0], "thought_signature", None)
+
+
+@pytest.mark.parametrize(
+    "thought_signature",
+    [None, base64.b64encode(b"test_thought_signature_data")],
+    ids=["without_thought_signature", "with_thought_signature"],
+)
+def test_format_assistant_message_uses_gemini_name_for_plugin_function(thought_signature) -> None:
+    """Function calls in the history use the same name as the tool declaration and the function response."""
+    metadata = KernelFunctionMetadata(name="get_weather", plugin_name="weather", is_prompt=False, parameters=[])
+    declared_name = kernel_function_metadata_to_google_ai_function_call_format(metadata)["name"]
+    call = FunctionCallContent(
+        id="weather__get_weather_0",
+        name="weather-get_weather",
+        arguments={"city": "Paris"},
+        metadata={"thought_signature": thought_signature} if thought_signature else None,
+    )
+    assistant_message = ChatMessageContent(role=AuthorRole.ASSISTANT, items=[call])
+
+    formatted_assistant_message = format_assistant_message(assistant_message)
+    assert declared_name == "weather__get_weather"
+    assert formatted_assistant_message[0].function_call.name == declared_name
+
+    tool_message = FunctionResultContent.from_function_call_content_and_result(call, "sunny").to_chat_message_content()
+    formatted_tool_message = format_tool_message(tool_message)
+    assert formatted_tool_message[0].function_response.name == declared_name
+
+
+def test_format_assistant_message_uses_gemini_name_for_parallel_plugin_function_calls() -> None:
+    """Parallel function calls in the history are sent back with the Gemini name of each plugin function."""
+    assistant_message = ChatMessageContent(
+        role=AuthorRole.ASSISTANT,
+        items=[
+            FunctionCallContent(plugin_name="weather", function_name="get_weather", arguments={"city": "Paris"}),
+            FunctionCallContent(plugin_name="time", function_name="get_time", arguments={"zone": "UTC"}),
+        ],
+    )
+
+    formatted = format_assistant_message(assistant_message)
+    assert [part.function_call.name for part in formatted] == ["weather__get_weather", "time__get_time"]
 
 
 def test_google_ai_function_call_format_sanitizes_anyof_schema() -> None:

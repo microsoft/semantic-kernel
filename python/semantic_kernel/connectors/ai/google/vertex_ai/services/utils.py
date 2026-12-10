@@ -92,7 +92,7 @@ def format_assistant_message(message: ChatMessageContent) -> list[Part]:
         elif isinstance(item, FunctionCallContent):
             part_dict: dict[str, Any] = {
                 "function_call": {
-                    "name": item.name,  # type: ignore[arg-type]
+                    "name": item.custom_fully_qualified_name(GEMINI_FUNCTION_NAME_SEPARATOR),
                     "args": json.loads(item.arguments) if isinstance(item.arguments, str) else item.arguments,
                 }
             }
