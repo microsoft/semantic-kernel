@@ -5,6 +5,7 @@ from defusedxml.ElementTree import XML
 
 from semantic_kernel.contents.audio_content import AudioContent
 from semantic_kernel.contents.binary_content import BinaryContent
+from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.file_reference_content import FileReferenceContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
@@ -13,6 +14,8 @@ from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
+from semantic_kernel.functions.kernel_arguments import KernelArguments
+from semantic_kernel.prompt_template import KernelPromptTemplate, PromptTemplateConfig
 
 
 def test_cmc():
@@ -457,3 +460,58 @@ def test_cmc_with_unhashable_types_can_hash():
 
     for message in user_messages:
         assert hash(message) is not None
+
+
+@pytest.mark.parametrize(
+    "prompt, expected_items",
+    [
+        pytest.param(
+            '<message role="user"><text>Before</text> after</message>',
+            [TextContent(text="Before after")],
+            id="text-tail",
+        ),
+        pytest.param(
+            '<message role="user"><image uri="https://example.test/image.png"/> question</message>',
+            [ImageContent(uri="https://example.test/image.png"), TextContent(text=" question")],
+            id="image-tail",
+        ),
+        pytest.param(
+            '<message role="user">Before <image uri="https://example.test/image.png"/>'
+            " between <text>inside</text> after</message>",
+            [
+                TextContent(text="Before "),
+                ImageContent(uri="https://example.test/image.png"),
+                TextContent(text=" between "),
+                TextContent(text="inside"),
+                TextContent(text=" after"),
+            ],
+            id="multiple-known-tails",
+        ),
+    ],
+)
+def test_cmc_from_element_preserves_known_child_tails(prompt, expected_items):
+    message = ChatMessageContent.from_element(XML(prompt))
+
+    assert message == ChatMessageContent(role=AuthorRole.USER, items=expected_items)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Describe this image.", "Which sign shows A & B < C?", "Keep literal &lt; text."],
+)
+async def test_rendered_template_preserves_question_after_image(kernel, question):
+    template = KernelPromptTemplate(
+        prompt_template_config=PromptTemplateConfig(
+            template='<message role="user"><image uri="https://example.test/image.png"/>{{$question}}</message>',
+        ),
+    )
+
+    rendered = await template.render(kernel, KernelArguments(question=question))
+    history = ChatHistory.from_rendered_prompt(rendered)
+
+    assert history.messages == [
+        ChatMessageContent(
+            role=AuthorRole.USER,
+            items=[ImageContent(uri="https://example.test/image.png"), TextContent(text=question)],
+        ),
+    ]

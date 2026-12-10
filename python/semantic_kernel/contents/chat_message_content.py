@@ -282,6 +282,8 @@ class ChatMessageContent(KernelContent):
                 items.append(TextContent(text=unescape(text) or ""))
             else:
                 items.append(TAG_CONTENT_MAP[child.tag].from_element(child))  # type: ignore
+                if child.tail:
+                    items.append(TextContent(text=child.tail))
         if len(items) == 1 and isinstance(items[0], TextContent):
             kwargs["content"] = items[0].text
         elif all(isinstance(item, TextContent) for item in items):
