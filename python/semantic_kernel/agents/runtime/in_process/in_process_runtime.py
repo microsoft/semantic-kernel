@@ -681,6 +681,15 @@ class InProcessRuntime(CoreRuntime):
 
         try:
             await self._run_context.stop()
+            # Cancel and await in-flight message handlers before the queue is
+            # replaced, so they cannot call task_done() on the new queue or
+            # commit side effects after stop()/close() has returned.
+            tasks = list(self._background_tasks)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
         finally:
             self._run_context = None
             self._message_queue = Queue()
