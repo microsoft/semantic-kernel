@@ -5,6 +5,8 @@ in order to demonstrate connecting with OAuth to a MCP server with SK.
 
 This example demonstrates OAuth 2.0 authentication with the Model Context Protocol using **separate Authorization Server (AS) and Resource Server (RS)** to comply with the new RFC 9728 specification.
 
+Dependencies are defined in the sample manifests. Any `uv.lock` files generated locally are not tracked.
+
 ---
 
 ## Running the Servers
