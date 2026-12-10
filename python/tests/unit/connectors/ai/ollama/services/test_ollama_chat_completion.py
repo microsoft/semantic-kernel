@@ -579,3 +579,16 @@ async def test_streaming_parallel_tool_calls_chat_response(
     assert function_calls[1].name == "Time-get_time"
     assert function_calls[1].arguments == {"zone": "Tokyo"}
     assert function_calls[1].index == 1
+
+
+async def test_prepare_chat_history_for_request_with_developer_message(setup_ollama_chat_completion):
+    """Ollama has no developer role, so a developer message becomes a system message."""
+    ollama_chat_completion, _ = setup_ollama_chat_completion
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Always answer in French.")
+    chat_history.add_user_message("User message")
+
+    prepared_history = ollama_chat_completion._prepare_chat_history_for_request(chat_history)
+
+    assert [message["role"] for message in prepared_history] == ["system", "user"]
+    assert prepared_history[0]["content"] == "Always answer in French."
