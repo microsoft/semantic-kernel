@@ -291,16 +291,27 @@ class MongoDBAtlasCollection(
     def _replace_key_field(self, record: dict[str, Any]) -> dict[str, Any]:
         if self._key_field_name == MONGODB_ID_FIELD:
             return record
+        # Dict and dataclass records arrive keyed by storage name, pydantic models by field name.
+        key_name = self._key_field_storage_name
+        if key_name not in record and self._key_field_name in record:
+            key_name = self._key_field_name
+        if key_name == MONGODB_ID_FIELD and MONGODB_ID_FIELD in record:
+            return record
         return {
-            MONGODB_ID_FIELD: record.pop(self._key_field_name, None),
+            MONGODB_ID_FIELD: record.pop(key_name, None),
             **record,
         }
 
     def _reset_key_field(self, record: dict[str, Any]) -> dict[str, Any]:
         if self._key_field_name == MONGODB_ID_FIELD:
             return record
+        # Put the key back under the storage name, which dict and dataclass records are read by;
+        # pydantic records map a storage name back to the field name when they are deserialized.
+        key_name = self._key_field_storage_name
+        if key_name == MONGODB_ID_FIELD:
+            return record
         return {
-            self._key_field_name: record.pop(MONGODB_ID_FIELD, None),
+            key_name: record.pop(MONGODB_ID_FIELD, None),
             **record,
         }
 
