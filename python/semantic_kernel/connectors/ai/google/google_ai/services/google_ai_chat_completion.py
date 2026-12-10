@@ -309,6 +309,10 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
         finish_reason: FinishReason | None = finish_reason_from_google_ai_to_semantic_kernel(candidate.finish_reason)
         response_metadata = self._get_metadata_from_response(response)
         response_metadata.update(self._get_metadata_from_candidate(candidate))
+        if not response.candidates and (response.prompt_feedback and response.prompt_feedback.block_reason):
+            # The prompt was blocked, so there is no candidate to carry a finish reason.
+            finish_reason = FinishReason.CONTENT_FILTER
+            response_metadata["block_reason"] = response.prompt_feedback.block_reason
 
         items: list[CMC_ITEM_TYPES] = []
         if candidate.content and candidate.content.parts:
@@ -364,6 +368,10 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
         finish_reason: FinishReason | None = finish_reason_from_google_ai_to_semantic_kernel(candidate.finish_reason)
         response_metadata = self._get_metadata_from_response(chunk)
         response_metadata.update(self._get_metadata_from_candidate(candidate))
+        if not chunk.candidates and (chunk.prompt_feedback and chunk.prompt_feedback.block_reason):
+            # The prompt was blocked, so there is no candidate to carry a finish reason.
+            finish_reason = FinishReason.CONTENT_FILTER
+            response_metadata["block_reason"] = chunk.prompt_feedback.block_reason
 
         items: list[STREAMING_ITEM_TYPES] = []
         if candidate.content and candidate.content.parts:

@@ -287,6 +287,8 @@ async def test_google_ai_chat_completion_without_candidates(
     assert len(responses) == 1
     assert responses[0].items == []
     assert responses[0].metadata["prompt_feedback"].block_reason == BlockedReason.SAFETY
+    assert responses[0].finish_reason == FinishReason.CONTENT_FILTER
+    assert responses[0].metadata["block_reason"] == BlockedReason.SAFETY
     assert responses[0].metadata["usage"].prompt_tokens == 7
 
 
@@ -490,6 +492,8 @@ async def test_google_ai_streaming_chat_completion_chunk_without_candidates(
     assert len(chunks[0]) == 1
     assert chunks[0][0].items == []
     assert chunks[0][0].metadata["prompt_feedback"].block_reason == BlockedReason.SAFETY
+    assert chunks[0][0].finish_reason == FinishReason.CONTENT_FILTER
+    assert chunks[0][0].metadata["block_reason"] == BlockedReason.SAFETY
     assert chunks[0][0].metadata["usage"].prompt_tokens == 7
 
 
