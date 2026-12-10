@@ -428,7 +428,7 @@ class InProcessRuntime(CoreRuntime):
     async def _process_publish(self, message_envelope: PublishMessageEnvelope) -> None:
         with self._tracer_helper.trace_block("publish", message_envelope.topic_id, parent=message_envelope.metadata):
             try:
-                responses: list[Awaitable[Any]] = []
+                responses: list[asyncio.Task[Any]] = []
                 recipients = await self._subscription_manager.get_subscribed_recipients(message_envelope.topic_id)
                 for agent_id in recipients:
                     # Avoid sending the message back to the sender
@@ -482,8 +482,13 @@ class InProcessRuntime(CoreRuntime):
                                 )
                                 raise e
 
-                    future = _on_message(agent, message_context)
-                    responses.append(future)
+                    # Track each handler task so stop() can cancel and await it. A bare
+                    # gather() keeps its children alive after one of them raises, and
+                    # those orphans are otherwise invisible to shutdown.
+                    task = asyncio.create_task(_on_message(agent, message_context))
+                    self._background_tasks.add(task)
+                    task.add_done_callback(self._background_tasks.discard)
+                    responses.append(task)
 
                 await asyncio.gather(*responses)
             except BaseException as e:
@@ -680,19 +685,31 @@ class InProcessRuntime(CoreRuntime):
             raise RuntimeError("Runtime is not started")
 
         try:
-            await self._run_context.stop()
-            # Cancel and await in-flight message handlers before the queue is
-            # replaced, so they cannot call task_done() on the new queue or
-            # commit side effects after stop()/close() has returned.
-            tasks = list(self._background_tasks)
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await self._run_context.stop()
+            finally:
+                # Run the handler cleanup even when stopping the dispatcher fails,
+                # otherwise the messages already in flight outlive the queue they
+                # were dequeued from and keep committing side effects.
+                await self._cancel_background_tasks()
         finally:
             self._run_context = None
             self._message_queue = Queue()
+
+    async def _cancel_background_tasks(self) -> None:
+        """Cancel and await every in-flight message handler."""
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        # Cancelling a handler records CancelledError as the background exception
+        # when ignore_unhandled_exceptions is False. That is our own shutdown
+        # signal rather than a handler failure: if it survived, the next start()
+        # would raise it from _process_next() and kill the fresh dispatcher.
+        if isinstance(self._background_exception, asyncio.CancelledError):
+            self._background_exception = None
 
     async def stop_when_idle(self) -> None:
         """Stop the runtime message processing loop when there is no outstanding message being processed or queued.
