@@ -224,7 +224,7 @@ class AnthropicChatCompletion(ChatCompletionClientBase):
         for i in range(len(chat_history)):
             prev_message = chat_history[i - 1] if i > 0 else None
             curr_message = chat_history[i]
-            if curr_message.role == AuthorRole.SYSTEM:
+            if curr_message.role in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER):
                 # Skip system messages after the first one is found
                 if system_message_count == 0:
                     system_message_content = curr_message.content
@@ -235,7 +235,7 @@ class AnthropicChatCompletion(ChatCompletionClientBase):
                 if prev_message is None:
                     # Under no circumstances should a tool message be the first message in the chat history
                     raise ServiceInvalidRequestError("Tool message found without a preceding message.")
-                if prev_message.role == AuthorRole.USER or prev_message.role == AuthorRole.SYSTEM:
+                if prev_message.role in (AuthorRole.USER, AuthorRole.SYSTEM, AuthorRole.DEVELOPER):
                     # A tool message should not be found after a user or system message
                     # Please NOTE that in SK there are the USER role and the TOOL role, but in Anthropic
                     # the tool messages are considered as USER messages. We are checking against the SK roles.
