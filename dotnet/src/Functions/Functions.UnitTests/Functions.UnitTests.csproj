@@ -2,7 +2,9 @@
   <PropertyGroup>
     <AssemblyName>SemanticKernel.Functions.UnitTests</AssemblyName>
     <RootNamespace>SemanticKernel.Functions.UnitTests</RootNamespace>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <!-- The .NET Framework run covers the netstandard2.0 build of the libraries under test. -->
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(TargetFrameworks);net472</TargetFrameworks>
     <IsTestProject>true</IsTestProject>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -10,6 +12,13 @@
     <NoWarn>$(NoWarn);CA2007,CA1861,CA1869,VSTHRD111,CS1591,CS0618,SKEXP0040,SKEXP0001</NoWarn>
   </PropertyGroup>
   <Import Project="$(RepoRoot)/dotnet/src/InternalUtilities/test/TestInternalUtilities.props" />
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Compile Remove="@(Compile)" />
+    <Compile Include="OpenApi\NetFramework\**\*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net472'">
+    <Compile Remove="OpenApi\NetFramework\**\*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <None Remove="Grpc\protoV3.proto" />
     <None Remove="OpenApi\TestPlugins\ai-plugin.json" />
@@ -54,11 +63,14 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+  </ItemGroup>
+  <!-- Coverage is measured on the net10.0 run only; the net472 run would add the netstandard2.0 builds to the report. -->
+  <ItemGroup Condition="'$(TargetFramework)' != 'net472'">
     <PackageReference Include="coverlet.collector">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Connectors\Connectors.AzureOpenAI\Connectors.AzureOpenAI.csproj" />
@@ -72,6 +84,9 @@
     <EmbeddedResource Include="OpenApi\TestPlugins\multipart-form-data.json" />
   </ItemGroup>
   <ItemGroup>
+    <None Update="OpenApi\TestPlugins\messages-apimanifest.json">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="OpenApi\TestPlugins\messages-apiplugin.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
