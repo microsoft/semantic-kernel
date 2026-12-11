@@ -10,8 +10,12 @@ namespace Microsoft.SemanticKernel.Plugins.OpenApi.Extensions;
 public sealed class CopilotAgentPluginParameters
 {
     /// <summary>
-    /// Gets the HTTP client to be used in plugin initialization phase.
+    /// Gets the HTTP client used to download OpenAPI documents during plugin import.
     /// </summary>
+    /// <remarks>
+    /// If this property is not set, the import uses an HTTP client registered with the kernel's
+    /// services. If no client is registered, it uses the built-in client.
+    /// </remarks>
     public HttpClient? HttpClient { get; init; }
 
     /// <summary>
