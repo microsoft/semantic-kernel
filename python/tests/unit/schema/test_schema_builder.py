@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import dataclasses
 import json
 from enum import Enum
 from typing import Annotated, Any, ClassVar, Literal, Optional, Union
@@ -83,6 +84,19 @@ class PydanticModelWithConstrainedField(KernelBaseModel):
 
 class PydanticModelWithAnnotatedDescription(KernelBaseModel):
     name: Annotated[str, "display name"]
+
+
+class PydanticModelWithDefaults(KernelBaseModel):
+    x: int
+    y: int = 0
+    tags: list[str] = Field(default_factory=list)
+
+
+@dataclasses.dataclass
+class DataclassWithDefaults:
+    x: int
+    y: int = 0
+    tags: list[str] = dataclasses.field(default_factory=list)
 
 
 class NonPydanticStep:
@@ -170,6 +184,13 @@ def test_build_model_schema_uses_pydantic_description_with_constraints():
 
     assert schema["properties"]["top_p"] == {"type": "number", "description": "nucleus sampling"}
     json.dumps(schema)
+
+
+@pytest.mark.parametrize("model", [PydanticModelWithDefaults, DataclassWithDefaults])
+def test_build_model_schema_does_not_require_fields_with_defaults(model):
+    assert KernelJsonSchemaBuilder.build(model)["required"] == ["x"]
+    # Strict structured outputs still list every property as required.
+    assert KernelJsonSchemaBuilder.build(model, structured_output=True)["required"] == ["x", "y", "tags"]
 
 
 def test_build_model_schema_uses_annotated_metadata_description():
