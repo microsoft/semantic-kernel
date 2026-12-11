@@ -1,15 +1,18 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from dataclasses import dataclass
 from unittest.mock import ANY, AsyncMock, patch
 from uuid import UUID
 
 import pytest
+from pydantic import BaseModel
 from weaviate import WeaviateAsyncClient
 from weaviate.classes.config import Configure, DataType, Property
 from weaviate.collections.classes.config_vectorizers import VectorDistances
 from weaviate.collections.classes.data import DataObject
 
 from semantic_kernel.connectors.weaviate import WeaviateCollection
+from semantic_kernel.data.vector import VectorStoreCollectionDefinition, VectorStoreField
 from semantic_kernel.exceptions import (
     ServiceInvalidExecutionSettingsError,
     VectorStoreInitializationException,
@@ -484,6 +487,76 @@ async def test_weaviate_storage_names_round_trip(
     ]
 
     assert collection.deserialize(returned_records, include_vectors=True) == records
+
+
+@pytest.mark.parametrize("model_kind", ["dict", "dataclass", "pydantic"])
+async def test_weaviate_storage_names_round_trip_with_overlapping_names(
+    mock_async_client,
+    clear_weaviate_env,
+    definition,
+    model_kind,
+) -> None:
+    @dataclass
+    class DataclassRecord:
+        id: str
+        title: str
+        body: str
+        vector: list[float]
+
+    class PydanticRecord(BaseModel):
+        id: str
+        title: str
+        body: str
+        vector: list[float]
+
+    model_type = {
+        "dict": dict,
+        "dataclass": DataclassRecord,
+        "pydantic": PydanticRecord,
+    }[model_kind]
+    overlap_definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="title", storage_name="body", type="str"),
+            VectorStoreField("data", name="body", storage_name="text", type="str"),
+            VectorStoreField(
+                "vector",
+                name="vector",
+                dimensions=definition.vector_fields[0].dimensions,
+                index_kind=definition.vector_fields[0].index_kind,
+                distance_function=definition.vector_fields[0].distance_function,
+                type="float",
+            ),
+        ]
+    )
+    collection = WeaviateCollection(
+        record_type=model_type,
+        definition=overlap_definition,
+        collection_name="TestCollection",
+        async_client=mock_async_client,
+        env_file_path="fake_env_file_path.env",
+    )
+    record = (
+        {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "title": "alpha",
+            "body": "beta",
+            "vector": [1.0, 0.0, 0.0, 0.0, 0.0],
+        }
+        if model_kind == "dict"
+        else model_type(
+            id="00000000-0000-0000-0000-000000000001",
+            title="alpha",
+            body="beta",
+            vector=[1.0, 0.0, 0.0, 0.0, 0.0],
+        )
+    )
+
+    stored = (await collection.serialize(record))[0]
+    returned = DataObject(properties=stored.properties, uuid=UUID(str(stored.uuid)), vector=stored.vector)
+
+    assert stored.properties == {"body": "alpha", "text": "beta"}
+    assert collection.deserialize(returned, include_vectors=True) == record
 
 
 def test_weaviate_collection_build_filter_keeps_apostrophes(clear_weaviate_env, record_type, definition) -> None:

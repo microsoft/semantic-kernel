@@ -10,7 +10,7 @@ from typing import Any, ClassVar, Final, Generic, TypeVar
 from pinecone import FetchResponse, IndexModel, Metric, PineconeAsyncio, ServerlessSpec, Vector
 from pinecone.db_data.index_asyncio import _IndexAsyncio as IndexAsyncio
 from pinecone.grpc import GRPCIndex, GRPCVector, PineconeGRPC
-from pydantic import SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
 from semantic_kernel.data.vector import (
@@ -344,12 +344,13 @@ class PineconeCollection(
 
     def _storage_keyed(self, record: dict[str, Any]) -> dict[str, Any]:
         """Return the record keyed by storage names."""
-        keyed = dict(record)
-        for field in self.definition.fields:
-            storage_name = field.storage_name or field.name
-            if storage_name != field.name and storage_name not in keyed and field.name in keyed:
-                keyed[storage_name] = keyed.pop(field.name)
-        return keyed
+        if issubclass(self.record_type, BaseModel):
+            return {
+                field.storage_name or field.name: record[field.name]
+                for field in self.definition.fields
+                if field.name in record
+            }
+        return dict(record)
 
     def _pinecone_vector_to_record(self, record: Vector | dict[str, Any]) -> dict[str, Any]:
         """Convert a Pinecone vector to a record."""
