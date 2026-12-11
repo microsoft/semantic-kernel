@@ -35,6 +35,17 @@ test_data_bad = [
     "1 second",
 ]
 
+test_data_non_finite = [
+    "inf",
+    "-inf",
+    "Infinity",
+    "nan",
+    "NaN",
+    float("inf"),
+    float("-inf"),
+    float("nan"),
+]
+
 
 def test_can_be_instantiated():
     plugin = WaitPlugin()
@@ -55,6 +66,17 @@ async def test_wait_invalid_params(wait_time):
     plugin = WaitPlugin()
 
     with pytest.raises(FunctionExecutionException) as exc_info:
-        await plugin.wait("wait_time")
+        await plugin.wait(wait_time)
 
     assert exc_info.value.args[0] == "seconds text must be a number"
+
+
+@pytest.mark.parametrize("wait_time", test_data_non_finite)
+async def test_wait_non_finite_params(wait_time):
+    plugin = WaitPlugin()
+
+    with patch("asyncio.sleep") as patched_sleep, pytest.raises(FunctionExecutionException) as exc_info:
+        await plugin.wait(wait_time)
+
+    assert exc_info.value.args[0] == "seconds must be a finite number"
+    patched_sleep.assert_not_called()
