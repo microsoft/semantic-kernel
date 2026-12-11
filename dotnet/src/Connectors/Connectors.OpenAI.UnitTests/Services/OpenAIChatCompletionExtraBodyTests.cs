@@ -287,7 +287,7 @@ public sealed class OpenAIChatCompletionExtraBodyTests : IDisposable
         var rawObj = chatOptions.RawRepresentationFactory.Invoke(null!);
         var raw = Assert.IsType<global::OpenAI.Chat.ChatCompletionOptions>(rawObj);
         var serialized = global::System.ClientModel.Primitives.ModelReaderWriter.Write(raw).ToString();
-        var json = JsonDocument.Parse(serialized).RootElement;
+        var json = JsonElement.Parse(serialized);
         Assert.False(json.GetProperty("enable_thinking").GetBoolean());
         Assert.False(json.GetProperty("thinking").GetProperty("enabled").GetBoolean());
     }
@@ -330,7 +330,7 @@ public sealed class OpenAIChatCompletionExtraBodyTests : IDisposable
     private static JsonElement ParseRequestBody(byte[] requestContent)
     {
         var json = Encoding.UTF8.GetString(requestContent);
-        return JsonDocument.Parse(json).RootElement;
+        return JsonElement.Parse(json);
     }
 
     private const string ChatCompletionResponse = """

@@ -437,6 +437,26 @@ public sealed class SecureFileSystemTests : IDisposable
         }
     }
 
+    [Fact]
+    public void OpenedStreamsAreSynchronous()
+    {
+        var path = Path.Combine(this._allowedDirectory, "sync.txt");
+        using (var writeStream = SecureFileSystem.OpenWrite(path, [this._allowedDirectory], out _))
+        {
+            Assert.False(writeStream.IsAsync);
+        }
+
+        using (var readStream = SecureFileSystem.OpenRead(path, [this._allowedDirectory], out _))
+        {
+            Assert.False(readStream.IsAsync);
+        }
+
+        using (var updateStream = SecureFileSystem.OpenUpdate(path, [this._allowedDirectory], out _))
+        {
+            Assert.False(updateStream.IsAsync);
+        }
+    }
+
     [UnixFact(Timeout = 5000)]
     public async Task NamedPipeIsRejectedWithoutWaitingForAnotherProcessAsync()
     {
@@ -456,7 +476,8 @@ public sealed class SecureFileSystemTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => SecureFileSystem.OpenWrite("/dev/null", ["/dev"], out _));
     }
 
-    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
     private static extern int MakeFifo(string path, uint mode);
 
     public void Dispose()

@@ -51,7 +51,7 @@ internal static class DocumentLoader
         CancellationToken cancellationToken)
     {
         // The document is fetched under the same URL policy as the operations it describes.
-        var validatedAddresses = await ServerUrlValidator.ValidateAsync(uri, serverUrlValidationOptions, cancellationToken).ConfigureAwait(false);
+        var validatedAddresses = await ServerUrlValidator.ValidateAsync(uri, serverUrlValidationOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri.ToString());
         request.Headers.UserAgent.Add(ProductInfoHeaderValue.Parse(userAgent ?? HttpHeaderConstant.Values.UserAgent));

@@ -185,8 +185,9 @@ public sealed class WebFileDownloadPlugin
         if (!this.AllowPrivateNetworkAccess)
         {
             validatedAddresses = await PublicNetworkAddressValidator.ValidateAsync(
-                url, cancellationToken,
-                configurationHint: $"To allow trusted internal endpoints, set {nameof(this.AllowPrivateNetworkAccess)} = true.").ConfigureAwait(false);
+                url,
+                configurationHint: $"To allow trusted internal endpoints, set {nameof(this.AllowPrivateNetworkAccess)} = true.",
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
             if (!this._clientSupportsValidatedAddresses)
             {

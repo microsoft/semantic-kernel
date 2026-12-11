@@ -32,6 +32,8 @@ namespace Microsoft.SemanticKernel.Plugins.MsGraph;
 /// </remarks>
 public sealed class CloudDrivePlugin
 {
+    private static readonly char[] s_slashSeparators = ['/'];
+
     private readonly ICloudDriveConnector _connector;
     private readonly ILogger _logger;
     private HashSet<string> _allowedUploadDirectories = [];
@@ -316,7 +318,7 @@ public sealed class CloudDrivePlugin
         var pathWithNormalizedSeparators = path.Replace('\\', '/');
 
         // Collapse literal dot-segments so validation and connector use the same path.
-        var segments = pathWithNormalizedSeparators.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+        var segments = pathWithNormalizedSeparators.Split(s_slashSeparators, StringSplitOptions.RemoveEmptyEntries);
         var stack = new List<string>();
         foreach (var segment in segments)
         {

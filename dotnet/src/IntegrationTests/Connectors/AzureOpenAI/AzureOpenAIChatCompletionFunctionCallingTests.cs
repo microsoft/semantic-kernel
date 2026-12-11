@@ -539,7 +539,7 @@ public sealed class AzureOpenAIChatCompletionFunctionCallingTests : BaseIntegrat
             }
 
             var functionCalls = fccBuilder.Build();
-            if (functionCalls.Any())
+            if (functionCalls.Count > 0)
             {
                 var fcContent = new ChatMessageContent(role: authorRole ?? default, content: null);
                 chatHistory.Add(fcContent);
@@ -694,7 +694,7 @@ public sealed class AzureOpenAIChatCompletionFunctionCallingTests : BaseIntegrat
             }
 
             var functionCalls = fccBuilder.Build();
-            if (functionCalls.Any())
+            if (functionCalls.Count > 0)
             {
                 var fcContent = new ChatMessageContent(role: authorRole ?? default, content: null);
                 chatHistory.Add(fcContent);
@@ -752,7 +752,7 @@ public sealed class AzureOpenAIChatCompletionFunctionCallingTests : BaseIntegrat
             }
 
             var functionCalls = fccBuilder.Build();
-            if (functionCalls.Any())
+            if (functionCalls.Count > 0)
             {
                 var fcContent = new ChatMessageContent(role: authorRole ?? default, content: null);
                 chatHistory.Add(fcContent);

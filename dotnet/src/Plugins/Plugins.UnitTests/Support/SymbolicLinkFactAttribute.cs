@@ -65,6 +65,7 @@ internal static class LinuxNonRootTestSupport
                 ? "Root can bypass the directory permissions this test needs to enforce."
                 : null;
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEffectiveUserId();
 }
