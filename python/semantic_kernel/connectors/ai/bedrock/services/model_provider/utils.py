@@ -10,6 +10,7 @@ from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.contents.function_result_content import FunctionResultContent
 from semantic_kernel.contents.image_content import ImageContent
+from semantic_kernel.contents.reasoning_content import ReasoningContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
@@ -107,6 +108,17 @@ def _format_assistant_message(message: ChatMessageContent) -> dict[str, Any]:
                     else json.loads(item.arguments or "{}"),
                 }
             })
+        elif isinstance(item, ReasoningContent):
+            # Claude needs its reasoning blocks back unchanged, e.g. next to the tool result that follows them.
+            # Reasoning without a signature (e.g. from another service) can't be verified, so it isn't sent.
+            if "redactedContent" in item.metadata:
+                contents.append({"reasoningContent": {"redactedContent": item.metadata["redactedContent"]}})
+            elif item.metadata.get("signature"):
+                contents.append({
+                    "reasoningContent": {
+                        "reasoningText": {"text": item.text or "", "signature": item.metadata["signature"]}
+                    }
+                })
         else:
             raise ServiceInvalidRequestError(f"Unsupported content type in an assistant message: {type(item)}")
 
