@@ -292,6 +292,28 @@ def test_cmc_to_dict_keys():
     }
 
 
+def test_cmc_to_dict_tool_role_with_text_content():
+    """A TOOL-role message holding plain text serializes with an empty tool_call_id."""
+    message = ChatMessageContent(role=AuthorRole.TOOL, content="result")
+    assert message.to_dict() == {
+        "role": "tool",
+        "content": "result",
+        "tool_call_id": "",
+    }
+
+
+def test_cmc_to_dict_tool_role_mixed_items_keeps_result_id():
+    """Text before a function result still yields the result's tool_call_id."""
+    message = ChatMessageContent(
+        role=AuthorRole.TOOL,
+        items=[
+            TextContent(text="prefix"),
+            FunctionResultContent(id="call_1", name="func_name", result="result"),
+        ],
+    )
+    assert message.to_dict()["tool_call_id"] == "call_1"
+
+
 @pytest.mark.parametrize(
     "input_args, expected_dict",
     [
