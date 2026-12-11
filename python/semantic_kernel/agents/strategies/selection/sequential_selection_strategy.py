@@ -32,6 +32,7 @@ class SequentialSelectionStrategy(SelectionStrategy):
     def reset(self) -> None:
         """Reset selection to the initial/first agent."""
         self._index = -1
+        self.has_selected = False
 
     def _increment_index(self, agent_count: int) -> None:
         """Increment the index in a circular manner."""
