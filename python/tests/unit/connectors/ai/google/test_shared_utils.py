@@ -41,6 +41,34 @@ def test_first_system_message():
         filter_system_message(chat_history)
 
 
+def test_filter_system_message_handles_developer():
+    # A developer-only history should map the developer message to system_instruction.
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message")
+    chat_history.add_user_message("User message")
+    assert filter_system_message(chat_history) == "Developer message"
+
+    # System + developer together should both be preserved in order.
+    chat_history = ChatHistory()
+    chat_history.add_system_message("System message")
+    chat_history.add_developer_message("Developer message")
+    chat_history.add_user_message("User message")
+    assert filter_system_message(chat_history) == "System message\n\nDeveloper message"
+
+    # Developer + system order is preserved as well.
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message")
+    chat_history.add_system_message("System message")
+    assert filter_system_message(chat_history) == "Developer message\n\nSystem message"
+
+    # Multiple developer messages still violate the single-instruction-per-role rule.
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message 1")
+    chat_history.add_developer_message("Developer message 2")
+    with pytest.raises(ServiceInvalidRequestError):
+        filter_system_message(chat_history)
+
+
 def test_function_choice_type_to_google_function_calling_mode_contain_all_types() -> None:
     assert FunctionChoiceType.AUTO in FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE
     assert FunctionChoiceType.NONE in FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE
