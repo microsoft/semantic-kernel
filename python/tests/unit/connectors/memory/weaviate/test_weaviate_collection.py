@@ -1,6 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, patch
+from uuid import UUID
 
 import pytest
 from weaviate import WeaviateAsyncClient
@@ -443,3 +445,26 @@ def test_weaviate_collection_build_filter_keeps_apostrophes(clear_weaviate_env, 
 
     assert result.target == "content"
     assert result.value == "O'Brien"
+
+
+def test_weaviate_collection_deserialize_uuid_key_as_str(clear_weaviate_env, record_type, definition) -> None:
+    """The Weaviate client returns object ids as UUID; deserialization must give the str key back.
+
+    Regression test: a pydantic model with a str key field raised
+    VectorStoreModelDeserializationException on every get/search because the
+    UUID was passed through unchanged, while upsert returns str keys.
+    """
+    collection = WeaviateCollection(
+        record_type=record_type,
+        definition=definition,
+        collection_name="TestCollection",
+        async_client=AsyncMock(spec=WeaviateAsyncClient),
+        env_file_path="fake_env_file_path.env",
+    )
+    key = UUID("12345678-1234-5678-1234-567812345678")
+    record = SimpleNamespace(properties={"content": "content1"}, uuid=key, vector=None)
+
+    result = collection._deserialize_store_models_to_dicts([record])
+
+    assert result == [{"content": "content1", "id": str(key)}]
+    assert isinstance(result[0]["id"], str)
