@@ -393,8 +393,14 @@ class QdrantCollection(
                         # NOT IN: left not in right
                         return Filter(must_not=[FieldCondition(key=left, match=MatchAny(any=right))])
                     case ast.Eq():
+                        # MatchValue only accepts bool, int, and str. Use a closed
+                        # range so float equality keeps working.
+                        if isinstance(right, float):
+                            return FieldCondition(key=left, range=Range(gte=right, lte=right))
                         return FieldCondition(key=left, match=MatchValue(value=right))
                     case ast.NotEq():
+                        if isinstance(right, float):
+                            return Filter(must_not=[FieldCondition(key=left, range=Range(gte=right, lte=right))])
                         return Filter(must_not=[FieldCondition(key=left, match=MatchValue(value=right))])
                     case ast.Gt():
                         return FieldCondition(key=left, range=Range(gt=right))
