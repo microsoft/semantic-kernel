@@ -159,10 +159,12 @@ def _as_plain(record) -> dict[str, Any]:
     "record_type", [dict, _AliasedDataclassRecord, _AliasedPydanticRecord], ids=["dict", "dataclass", "pydantic"]
 )
 async def test_mongodb_atlas_key_storage_name_round_trip(mongodb_atlas_unit_test_env, record_type, key_storage_name):
-    kwargs = {}
-    if record_type is dict:
-        kwargs["definition"] = VectorStoreCollectionDefinition(fields=_aliased_fields(key_storage_name))
-    collection = MongoDBAtlasCollection(record_type=record_type, collection_name="test_collection", **kwargs)
+    # Pass the definition for every record type so the key storage_name parameter applies to all of them.
+    collection = MongoDBAtlasCollection(
+        record_type=record_type,
+        definition=VectorStoreCollectionDefinition(fields=_aliased_fields(key_storage_name)),
+        collection_name="test_collection",
+    )
     fake = _FakeMongoCollection()
     with patch.object(collection, "_get_collection", return_value=fake):
         rows = [("a", "first"), ("b", "second"), ("c", "third")]
@@ -172,6 +174,8 @@ async def test_mongodb_atlas_key_storage_name_round_trip(mongodb_atlas_unit_test
         assert set(fake.docs) == {"a", "b", "c"}
         for doc in fake.docs.values():
             assert "doc_id" not in doc
+            if key_storage_name == "_id":
+                assert set(doc) <= {"_id", "doc_title", "title"}
 
         got = await collection.get(["a", "b", "c"])
         assert sorted((_as_plain(r) for r in got), key=lambda r: r["id"]) == [{"id": i, "title": t} for i, t in rows]
@@ -191,3 +195,43 @@ def test_mongodb_atlas_replace_and_reset_key_field_use_storage_name(mongodb_atla
 
 
 # endregion
+
+
+@vectorstoremodel(collection_name="unused")
+@dataclass
+class _CollidingDataclassRecord:
+    id: Annotated[str, VectorStoreField("key", storage_name="title")]
+    title: Annotated[str, VectorStoreField("data", storage_name="doc_title")]
+
+
+@vectorstoremodel(collection_name="unused")
+class _CollidingPydanticRecord(BaseModel):
+    id: Annotated[str, VectorStoreField("key", storage_name="title")]
+    title: Annotated[str, VectorStoreField("data", storage_name="doc_title")]
+
+
+def _colliding_fields() -> list[VectorStoreField]:
+    # The key's storage name equals the data field's name.
+    return [
+        VectorStoreField("key", name="id", storage_name="title", type="str"),
+        VectorStoreField("data", name="title", storage_name="doc_title", type="str"),
+    ]
+
+
+@mark.parametrize(
+    "record_type", [dict, _CollidingDataclassRecord, _CollidingPydanticRecord], ids=["dict", "dataclass", "pydantic"]
+)
+async def test_mongodb_atlas_key_storage_name_colliding_with_data_field_name(mongodb_atlas_unit_test_env, record_type):
+    collection = MongoDBAtlasCollection(
+        record_type=record_type,
+        definition=VectorStoreCollectionDefinition(fields=_colliding_fields()),
+        collection_name="test_collection",
+    )
+    fake = _FakeMongoCollection()
+    rows = [("a", "same"), ("b", "same"), ("c", "other")]
+    with patch.object(collection, "_get_collection", return_value=fake):
+        await collection.upsert(_make_aliased_records(record_type, rows))
+
+        # Each record keeps its own key as _id, even when records share a title.
+        assert set(fake.docs) == {"a", "b", "c"}
+        assert len(fake.docs) == 3

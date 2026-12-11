@@ -7,7 +7,7 @@ from collections.abc import MutableSequence, Sequence
 from importlib import metadata
 from typing import Any, ClassVar, Final, Generic, Self, TypeVar
 
-from pydantic import SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError
 from pymongo import AsyncMongoClient, ReplaceOne
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
@@ -37,6 +37,7 @@ from semantic_kernel.exceptions import (
 )
 from semantic_kernel.exceptions.vector_store_exceptions import VectorStoreModelException
 from semantic_kernel.kernel_pydantic import KernelBaseSettings
+from semantic_kernel.kernel_types import OneOrList
 from semantic_kernel.utils.feature_stage_decorator import release_candidate
 from semantic_kernel.utils.telemetry.user_agent import SEMANTIC_KERNEL_USER_AGENT
 
@@ -47,6 +48,16 @@ else:
 
 
 TKey = TypeVar("TKey", bound=str)
+
+
+class _MongoSerializedRecord(dict[str, Any]):
+    """A serialized record that remembers which name its key field is stored under."""
+
+    def __init__(self, record: dict[str, Any], key_field_name: str):
+        """Keep the dumped fields and the name of their key field."""
+        super().__init__(record)
+        self.key_field_name = key_field_name
+
 
 DEFAULT_DB_NAME: Final[str] = "default"
 DEFAULT_SEARCH_INDEX_NAME: Final[str] = "default"
@@ -288,15 +299,42 @@ class MongoDBAtlasCollection(
         collection = self._get_collection()
         await collection.delete_many({MONGODB_ID_FIELD: {"$in": keys}})
 
-    def _replace_key_field(self, record: dict[str, Any]) -> dict[str, Any]:
-        if self._key_field_name == MONGODB_ID_FIELD:
-            return record
-        # Dict and dataclass records arrive keyed by storage name, pydantic models by field name.
+    @override
+    def _serialize_data_model_to_dict(self, record: TModel, **kwargs: Any) -> OneOrList[dict[str, Any]]:
+        """Remember which name the key field is stored under before the record loses its model type.
+
+        Default dict and dataclass serialization uses storage names, while the default pydantic
+        model_dump() uses field names. A storage name can equal another field's name, so the
+        key cannot be found reliably by looking at which names are present in the dumped dict.
+        """
+        serialized = super()._serialize_data_model_to_dict(record, **kwargs)
+        if self.definition.to_dict:
+            # A custom to_dict callback may use either naming, so leave the result untagged.
+            return serialized
+        key_field_name = self._key_field_name
+        if not isinstance(record, BaseModel):
+            key_field_name = self._key_field_storage_name
+        if isinstance(serialized, list):
+            return [_MongoSerializedRecord(item, key_field_name) for item in serialized]
+        return _MongoSerializedRecord(serialized, key_field_name)
+
+    def _record_key_name(self, record: dict[str, Any]) -> str:
+        """Return the name the key field is stored under in record."""
+        if isinstance(record, _MongoSerializedRecord):
+            return record.key_field_name
+        # Untagged dict (for example from a custom serialize callback): fall back to membership.
         key_name = self._key_field_storage_name
         if key_name not in record and self._key_field_name in record:
             key_name = self._key_field_name
-        if key_name == MONGODB_ID_FIELD and MONGODB_ID_FIELD in record:
+        return key_name
+
+    def _replace_key_field(self, record: dict[str, Any]) -> dict[str, Any]:
+        if self._key_field_name == MONGODB_ID_FIELD:
             return record
+        key_name = self._record_key_name(record)
+        if key_name == MONGODB_ID_FIELD:
+            return dict(record)
+        record = dict(record)
         return {
             MONGODB_ID_FIELD: record.pop(key_name, None),
             **record,
