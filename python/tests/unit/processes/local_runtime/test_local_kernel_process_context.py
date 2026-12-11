@@ -1,16 +1,21 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from semantic_kernel.functions import kernel_function
 from semantic_kernel.kernel import Kernel
 from semantic_kernel.processes.kernel_process.kernel_process import KernelProcess
 from semantic_kernel.processes.kernel_process.kernel_process_state import KernelProcessState
+from semantic_kernel.processes.kernel_process.kernel_process_step import KernelProcessStep
 from semantic_kernel.processes.kernel_process.kernel_process_step_info import KernelProcessStepInfo
 from semantic_kernel.processes.local_runtime.local_event import KernelProcessEvent
+from semantic_kernel.processes.local_runtime.local_kernel_process import start
 from semantic_kernel.processes.local_runtime.local_kernel_process_context import LocalKernelProcessContext
 from semantic_kernel.processes.local_runtime.local_process import LocalProcess
+from semantic_kernel.processes.process_builder import ProcessBuilder
 
 
 @pytest.fixture
@@ -88,6 +93,71 @@ async def test_send_event(mock_process, mock_kernel):
 
         # Assert
         mock_send_message.assert_awaited_once_with(event)
+
+
+async def test_send_event_after_initial_run():
+    received = []
+    processing = asyncio.Event()
+    release = asyncio.Event()
+
+    class Recorder(KernelProcessStep):
+        @kernel_function
+        async def record(self, value: str) -> None:
+            received.append(value)
+            if value == "slow":
+                processing.set()
+                await release.wait()
+
+    builder = ProcessBuilder(name="record_values")
+    recorder = builder.add_step(Recorder)
+    builder.on_input_event("record").send_event_to(recorder, function_name="record", parameter_name="value")
+
+    initial_event = KernelProcessEvent(id="record", data="initial")
+    async with await start(builder.build(), Kernel(), initial_event) as context:
+        assert received == ["initial"]
+
+        await context.send_event(KernelProcessEvent(id="record", data="follow-up"))
+        assert received == ["initial", "follow-up"]
+
+        pending = asyncio.create_task(context.send_event(KernelProcessEvent(id="record", data="slow")))
+        try:
+            await asyncio.wait_for(processing.wait(), timeout=5)
+            await asyncio.wait_for(context.send_event(KernelProcessEvent(id="record", data="queued")), timeout=5)
+            assert received == ["initial", "follow-up", "slow"]
+        finally:
+            release.set()
+            await asyncio.wait_for(pending, timeout=5)
+
+        assert received == ["initial", "follow-up", "slow", "queued"]
+
+
+@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="Requires Python 3.12 or later")
+async def test_send_event_with_eager_tasks():
+    received = []
+
+    class Recorder(KernelProcessStep):
+        @kernel_function
+        async def record(self, value: str) -> None:
+            if value == "follow-up":
+                await context.send_event(KernelProcessEvent(id="record", data="queued"))
+            received.append(value)
+
+    builder = ProcessBuilder(name="record_values")
+    recorder = builder.add_step(Recorder)
+    builder.on_input_event("record").send_event_to(recorder, function_name="record", parameter_name="value")
+
+    initial_event = KernelProcessEvent(id="record", data="initial")
+    context = await start(builder.build(), Kernel(), initial_event)
+    async with context:
+        loop = asyncio.get_running_loop()
+        task_factory = loop.get_task_factory()
+        try:
+            loop.set_task_factory(asyncio.eager_task_factory)
+            await context.send_event(KernelProcessEvent(id="record", data="follow-up"))
+        finally:
+            loop.set_task_factory(task_factory)
+
+        assert received == ["initial", "follow-up", "queued"]
 
 
 async def test_stop(mock_process, mock_kernel):
