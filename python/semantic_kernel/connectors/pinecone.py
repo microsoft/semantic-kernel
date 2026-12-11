@@ -10,7 +10,7 @@ from typing import Any, ClassVar, Final, Generic, TypeVar
 from pinecone import FetchResponse, IndexModel, Metric, PineconeAsyncio, ServerlessSpec, Vector
 from pinecone.db_data.index_asyncio import _IndexAsyncio as IndexAsyncio
 from pinecone.grpc import GRPCIndex, GRPCVector, PineconeGRPC
-from pydantic import SecretStr, ValidationError
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
 from semantic_kernel.data.vector import (
@@ -323,6 +323,7 @@ class PineconeCollection(
 
     def _record_to_pinecone_vector(self, record: dict[str, Any]) -> Vector | GRPCVector | dict[str, Any]:
         """Convert a record to a Pinecone vector."""
+        record = self._storage_keyed(record)
         metadata_fields = self.definition.get_storage_names(include_key_field=False, include_vector_fields=False)
         vector_field = self.definition.vector_fields[0]
         if isinstance(self.client, PineconeGRPC):
@@ -333,13 +334,23 @@ class PineconeCollection(
             )
         if self.embed_settings is not None:
             record.pop(vector_field.storage_name or vector_field.name, None)
-            record["_id"] = record.pop(self._key_field_name)
+            record["_id"] = record.pop(self._key_field_storage_name)
             return record
         return Vector(
             id=record[self._key_field_storage_name],
             values=record.get(vector_field.storage_name or vector_field.name, None) or list(),
             metadata={key: value for key, value in record.items() if key in metadata_fields},
         )
+
+    def _storage_keyed(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Return the record keyed by storage names."""
+        if issubclass(self.record_type, BaseModel):
+            return {
+                field.storage_name or field.name: record[field.name]
+                for field in self.definition.fields
+                if field.name in record
+            }
+        return dict(record)
 
     def _pinecone_vector_to_record(self, record: Vector | dict[str, Any]) -> dict[str, Any]:
         """Convert a Pinecone vector to a record."""
