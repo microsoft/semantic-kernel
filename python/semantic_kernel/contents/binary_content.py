@@ -144,11 +144,11 @@ class BinaryContent(KernelContent):
             return
         match value:
             case ndarray():
-                self._data_uri = DataUri(data_array=value, mime_type=self.mime_type)
+                self._data_uri = DataUri(data_array=value, data_format="base64", mime_type=self.mime_type)
             case str():
                 self._data_uri = DataUri(data_str=value, mime_type=self.mime_type)
             case bytes():
-                self._data_uri = DataUri(data_bytes=value, mime_type=self.mime_type)
+                self._data_uri = DataUri(data_bytes=value, data_format="base64", mime_type=self.mime_type)
             case _:
                 raise ContentException("Data must be a string, bytes, or numpy array.")
 

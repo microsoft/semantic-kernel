@@ -1120,21 +1120,54 @@ class VectorStoreRecordHandler(KernelBaseModel, Generic[TKey, TModel]):
         **kwargs: Any,
     ):
         """Gather all fields to embed, batch the embedding generation and store."""
+        from collections.abc import Sequence
+
+        from numpy import ndarray
+
+        def is_vector(value: Any) -> bool:
+            """Check if a value is already a vector (list/tuple/ndarray of numbers)."""
+            if value is None:
+                return False
+            if isinstance(value, ndarray):
+                return value.ndim == 1 and np.issubdtype(value.dtype, np.number)
+            if isinstance(value, (list, tuple)):
+                if len(value) == 0:
+                    return False
+                return isinstance(value[0], (int, float))
+            if isinstance(value, Sequence) and not isinstance(value, str):
+                try:
+                    if len(value) == 0:
+                        return False
+                    return isinstance(next(iter(value)), (int, float))
+                except (StopIteration, TypeError):
+                    pass
+            return False
+
         contents: list[Any] = []
+        indices_to_update: list[int] = []
         dict_like = (getter := getattr(inputs, "get", False)) and callable(getter)
         list_of_dicts: bool = False
         if isinstance(inputs, list):
             list_of_dicts = (getter := getattr(inputs[0], "get", False)) and callable(getter)
-            for record in inputs:
+            for idx, record in enumerate(inputs):
                 if list_of_dicts:
-                    contents.append(record.get(field_name))  # type: ignore
+                    value = record.get(field_name)
                 else:
-                    contents.append(getattr(record, field_name))
+                    value = getattr(record, field_name)
+                if not is_vector(value):
+                    contents.append(value)
+                    indices_to_update.append(idx)
         else:
             if dict_like:
-                contents.append(inputs.get(field_name))  # type: ignore
+                value = inputs.get(field_name)
             else:
-                contents.append(getattr(inputs, field_name))
+                value = getattr(inputs, field_name)
+            if not is_vector(value):
+                contents.append(value)
+                indices_to_update.append(0)
+
+        if not contents:
+            return
 
         vectors = await embedding_generator.generate_raw_embeddings(
             texts=contents, settings=PromptExecutionSettings(dimensions=dimensions), **kwargs
@@ -1142,7 +1175,8 @@ class VectorStoreRecordHandler(KernelBaseModel, Generic[TKey, TModel]):
         if vectors is None:
             raise VectorStoreOperationException("No vectors were generated.")
         if isinstance(inputs, list):
-            for record, vector in zip(inputs, vectors):
+            for idx, vector in zip(indices_to_update, vectors):
+                record = inputs[idx]
                 if list_of_dicts:
                     record[field_name] = vector  # type: ignore
                 else:
