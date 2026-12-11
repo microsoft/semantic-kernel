@@ -115,7 +115,7 @@ def test_llama_template_with_user_and_assistant_messages():
     expected_output = (
         "<|start_header_id|>user<|end_header_id|>\n\nUser text message<|eot_id|>"
         "<|start_header_id|>assistant<|end_header_id|>\n\nAssistant message<|eot_id|>"
-        "<|start_header_id|>assistant<|end_header_id|>"
+        "<|start_header_id|>assistant<|end_header_id|>\n\n"
     )
 
     assert llama_template(history) == expected_output
@@ -126,7 +126,7 @@ def test_llama_template_with_only_user_message():
 
     expected_output = (
         "<|start_header_id|>user<|end_header_id|>\n\nUser text message<|eot_id|>"
-        "<|start_header_id|>assistant<|end_header_id|>"
+        "<|start_header_id|>assistant<|end_header_id|>\n\n"
     )
 
     assert llama_template(history) == expected_output
