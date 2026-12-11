@@ -504,6 +504,49 @@ async def test_vector_search(
     assert execute_args[1] == ["[1.0,2.0,3.0]", *filter_params]
 
 
+@pytest.mark.parametrize("include_vectors", [False, True])
+async def test_vector_search_reads_score_with_storage_names(
+    vector_store: PostgresStore, mock_cursor: Mock, include_vectors: bool
+) -> None:
+    @vectorstoremodel
+    @dataclass
+    class StorageNameModel:
+        id: Annotated[str, VectorStoreField("key", storage_name="doc_id")]
+        content: Annotated[str, VectorStoreField("data", storage_name="body")]
+        embedding: Annotated[
+            list[float] | None,
+            VectorStoreField(
+                "vector",
+                storage_name="emb",
+                dimensions=3,
+                type="float",
+                distance_function=DistanceFunction.COSINE_DISTANCE,
+            ),
+        ] = None
+
+    collection = vector_store.get_collection(collection_name="test_collection", record_type=StorageNameModel)
+    assert isinstance(collection, PostgresCollection)
+
+    query, _, return_fields = collection._construct_vector_query(
+        [1.0, 0.0, 0.0], VectorSearchOptions(include_vectors=include_vectors)
+    )
+    selected = '"doc_id", "body", "emb"' if include_vectors else '"doc_id", "body"'
+    assert query.as_string().startswith(f'SELECT {selected}, "emb" <=> %s')
+    expected_names = ["doc_id", "body", "emb"] if include_vectors else ["doc_id", "body"]
+    assert [name for name, _ in return_fields] == [*expected_names, DISTANCE_COLUMN_NAME]
+
+    row = ("a", "alpha", "[1.0,0.0,0.0]", 0.25) if include_vectors else ("a", "alpha", 0.25)
+    mock_cursor.fetchall.return_value = [row]
+    search_results = await collection.search(
+        vector=[1.0, 0.0, 0.0], top=1, include_vectors=include_vectors, include_total_count=True
+    )
+    results = [result async for result in search_results.results]
+    assert len(results) == 1
+    assert results[0].score == 0.25
+    assert results[0].record.id == "a"
+    assert results[0].record.content == "alpha"
+
+
 @fixture
 def filter_collection(vector_store):
     @vectorstoremodel

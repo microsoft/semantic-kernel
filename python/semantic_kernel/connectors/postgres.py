@@ -911,7 +911,7 @@ class PostgresCollection(
                 *(
                     (field.storage_name or field.name, field)
                     for field in self.definition.fields
-                    if field.storage_name or field.name in select_list
+                    if (field.storage_name or field.name) in select_list
                 ),
                 (self._distance_column_name, None),
             ],
