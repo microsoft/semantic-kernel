@@ -100,7 +100,8 @@
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="OData2Linq" Version="2.2.0" />
     <PackageVersion Include="OllamaSharp" Version="5.4.25" />
-    <PackageVersion Include="OpenAI" Version="2.15.0" />
+    <!-- Keep OpenAI on 2.10.0 because OpenAI 2.11.0+ breaks Azure.AI.OpenAI 2.9.0-beta.1 at runtime (MissingMethodException on GetResponsesClient/GetAssistantClient/GetVectorStoreClient/GetBatchClient). -->
+    <PackageVersion Include="OpenAI" Version="2.10.0" />
     <PackageVersion Include="OpenTelemetry" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Api" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Api.ProviderBuilderExtensions" Version="1.21.0" />
@@ -129,9 +130,10 @@
     <!-- Tokenizers -->
     <PackageVersion Include="Microsoft.ML.Tokenizers" Version="2.0.0" />
     <!-- Microsoft.Extensions.* -->
-    <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="11.1.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <!-- Keep Microsoft.Extensions.AI* and VectorData.Abstractions on 10.6.0 (latest aligned with OpenAI 2.10.0) until Azure.AI.OpenAI supports OpenAI 2.15.0+. -->
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.6.0" />
+    <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.6.0" />
+    <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.6.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="$(NetServicingVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions" Version="$(NetServicingVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="$(NetServicingVersion)" />
@@ -156,7 +158,7 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.FileProviders.Physical" Version="$(NetServicingVersion)" />
     <PackageVersion Include="Microsoft.Extensions.FileProviders.Embedded" Version="$(NetServicingVersion)" />
-    <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.Extensions.VectorData.Abstractions" Version="10.6.0" />
     <!-- Test -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="Moq" Version="[4.18.4]" />

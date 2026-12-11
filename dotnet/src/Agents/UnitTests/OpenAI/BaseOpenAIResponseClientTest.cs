@@ -4,6 +4,7 @@ using System;
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.Net.Http;
+using OpenAI;
 using OpenAI.Responses;
 
 namespace SemanticKernel.Agents.UnitTests.OpenAI;
@@ -22,7 +23,7 @@ public class BaseOpenAIResponseClientTest : IDisposable
         this.MessageHandlerStub = new MultipleHttpMessageHandlerStub();
         this.HttpClient = new HttpClient(this.MessageHandlerStub, disposeHandler: false);
 
-        var clientOptions = new ResponsesClientOptions()
+        var clientOptions = new OpenAIClientOptions()
         {
             Transport = new HttpClientPipelineTransport(this.HttpClient)
         };

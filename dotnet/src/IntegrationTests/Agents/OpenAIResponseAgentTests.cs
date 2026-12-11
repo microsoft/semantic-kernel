@@ -13,6 +13,7 @@ using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Agents;
 using Microsoft.SemanticKernel.Agents.OpenAI;
 using Microsoft.SemanticKernel.ChatCompletion;
+using OpenAI;
 using OpenAI.Responses;
 using SemanticKernel.IntegrationTests.TestSettings;
 using xRetry;
@@ -374,7 +375,7 @@ public sealed class OpenAIResponseAgentTests(ITestOutputHelper output)
     {
         Assert.NotNull(configuration);
 
-        ResponsesClientOptions options = new();
+        OpenAIClientOptions options = new();
 
         if (this.EnableLogging)
         {

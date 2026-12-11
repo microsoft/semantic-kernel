@@ -3,6 +3,7 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using Microsoft.SemanticKernel.Agents.OpenAI;
+using OpenAI;
 using OpenAI.Files;
 using OpenAI.Responses;
 using OpenAI.VectorStores;
@@ -14,7 +15,7 @@ public abstract class BaseResponsesAgentTest : BaseAgentsTest<ResponsesClient>
 {
     protected BaseResponsesAgentTest(ITestOutputHelper output, string? model = null) : base(output)
     {
-        var options = new ResponsesClientOptions();
+        var options = new OpenAIClientOptions();
         if (this.EnableLogging)
         {
             options.MessageLoggingPolicy = new MessageLoggingPolicy(new()

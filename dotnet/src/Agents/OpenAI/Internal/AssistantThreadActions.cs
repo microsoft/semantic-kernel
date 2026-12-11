@@ -383,160 +383,148 @@ internal static class AssistantThreadActions
         // This matches current behavior.  Will be configurable upon integrating with `FunctionChoice` (#6795/#5200)
         FunctionChoiceBehaviorOptions functionOptions = new() { AllowConcurrentInvocation = true, AllowParallelCalls = true };
 
-        AsyncStreamingResult<StreamingUpdate>? asyncUpdates = await client.CreateRunStreamingAsync(threadId, agent.Id, options, cancellationToken).ConfigureAwait(false);
-        try
+        IAsyncEnumerable<StreamingUpdate> asyncUpdates = client.CreateRunStreamingAsync(threadId, agent.Id, options, cancellationToken);
+        do
         {
-            do
+            // Check for cancellation
+            cancellationToken.ThrowIfCancellationRequested();
+
+            messageCreationStepsToProcess.Clear();
+
+            await foreach (StreamingUpdate update in asyncUpdates.ConfigureAwait(false))
             {
-                // Check for cancellation
-                cancellationToken.ThrowIfCancellationRequested();
-
-                messageCreationStepsToProcess.Clear();
-
-                await foreach (StreamingUpdate update in ((IAsyncEnumerable<StreamingUpdate>)asyncUpdates).ConfigureAwait(false))
+                if (update is RunUpdate runUpdate)
                 {
-                    if (update is RunUpdate runUpdate)
-                    {
-                        run = runUpdate.Value;
+                    run = runUpdate.Value;
 
-                        switch (runUpdate.UpdateKind)
-                        {
-                            case StreamingUpdateReason.RunCreated:
-                                logger.LogOpenAIAssistantCreatedRun(nameof(InvokeAsync), run.Id, threadId);
-                                break;
-                        }
-                    }
-                    else if (update is MessageContentUpdate contentUpdate)
+                    switch (runUpdate.UpdateKind)
                     {
-                        switch (contentUpdate.UpdateKind)
-                        {
-                            case StreamingUpdateReason.MessageUpdated:
-                                yield return GenerateStreamingMessageContent(agent.GetName(), run!, contentUpdate, logger);
-                                break;
-                        }
+                        case StreamingUpdateReason.RunCreated:
+                            logger.LogOpenAIAssistantCreatedRun(nameof(InvokeAsync), run.Id, threadId);
+                            break;
                     }
-                    else if (update is RunStepDetailsUpdate detailsUpdate)
+                }
+                else if (update is MessageContentUpdate contentUpdate)
+                {
+                    switch (contentUpdate.UpdateKind)
                     {
-                        StreamingChatMessageContent? toolContent = GenerateStreamingCodeInterpreterContent(agent.GetName(), detailsUpdate);
-                        if (toolContent != null)
-                        {
-                            yield return toolContent;
-                        }
-                        else if (detailsUpdate.FunctionName != null || detailsUpdate.FunctionArguments != null)
-                        {
-                            yield return
-                                new StreamingChatMessageContent(AuthorRole.Assistant, null)
-                                {
-                                    AuthorName = agent.Name,
-                                    Items = [new StreamingFunctionCallUpdateContent(detailsUpdate.ToolCallId, detailsUpdate.FunctionName, detailsUpdate.FunctionArguments, detailsUpdate.ToolCallIndex ?? 0)],
-                                    InnerContent = detailsUpdate,
-                                };
-                        }
+                        case StreamingUpdateReason.MessageUpdated:
+                            yield return GenerateStreamingMessageContent(agent.GetName(), run!, contentUpdate, logger);
+                            break;
                     }
-                    else if (update is RunStepUpdate stepUpdate)
+                }
+                else if (update is RunStepDetailsUpdate detailsUpdate)
+                {
+                    StreamingChatMessageContent? toolContent = GenerateStreamingCodeInterpreterContent(agent.GetName(), detailsUpdate);
+                    if (toolContent != null)
                     {
-                        switch (stepUpdate.UpdateKind)
-                        {
-                            case StreamingUpdateReason.RunStepCompleted:
-                                if (!string.IsNullOrEmpty(stepUpdate.Value.Details.CreatedMessageId))
-                                {
-                                    messageCreationStepsToProcess.Add(stepUpdate.Value);
-                                }
-                                else
-                                {
-                                    ProcessToolCallStep(stepUpdate.Value, agent, messages, threadId, stepFunctionResults);
-                                }
+                        yield return toolContent;
+                    }
+                    else if (detailsUpdate.FunctionName != null || detailsUpdate.FunctionArguments != null)
+                    {
+                        yield return
+                            new StreamingChatMessageContent(AuthorRole.Assistant, null)
+                            {
+                                AuthorName = agent.Name,
+                                Items = [new StreamingFunctionCallUpdateContent(detailsUpdate.ToolCallId, detailsUpdate.FunctionName, detailsUpdate.FunctionArguments, detailsUpdate.ToolCallIndex ?? 0)],
+                                InnerContent = detailsUpdate,
+                            };
+                    }
+                }
+                else if (update is RunStepUpdate stepUpdate)
+                {
+                    switch (stepUpdate.UpdateKind)
+                    {
+                        case StreamingUpdateReason.RunStepCompleted:
+                            if (!string.IsNullOrEmpty(stepUpdate.Value.Details.CreatedMessageId))
+                            {
+                                messageCreationStepsToProcess.Add(stepUpdate.Value);
+                            }
+                            else
+                            {
+                                ProcessToolCallStep(stepUpdate.Value, agent, messages, threadId, stepFunctionResults);
+                            }
 
-                                break;
-                            default:
-                                break;
-                        }
+                            break;
+                        default:
+                            break;
+                    }
+                }
+            }
+
+            if (run == null)
+            {
+                throw new KernelException($"Agent Failure - Run not created for thread: ${threadId}");
+            }
+
+            // Is in terminal state?
+            if (run.Status.IsTerminal && run.Status != RunStatus.Completed)
+            {
+                throw new KernelException($"Agent Failure - Run terminated: {run.Status} [{run.Id}]: {run.LastError?.Message ?? "Unknown"}");
+            }
+
+            if (run.Status == RunStatus.RequiresAction)
+            {
+                List<RunStep> activeSteps = [];
+                await foreach (var step in client.GetRunStepsAsync(run.ThreadId, run.Id, cancellationToken: cancellationToken).ConfigureAwait(false))
+                {
+                    if (step.Status == RunStepStatus.InProgress)
+                    {
+                        activeSteps.Add(step);
                     }
                 }
 
-                if (run == null)
+                // Capture map between the tool call and its associated step
+                Dictionary<string, string> toolMap = [];
+                foreach (RunStep step in activeSteps)
                 {
-                    throw new KernelException($"Agent Failure - Run not created for thread: ${threadId}");
-                }
-
-                // Is in terminal state?
-                if (run.Status.IsTerminal && run.Status != RunStatus.Completed)
-                {
-                    throw new KernelException($"Agent Failure - Run terminated: {run.Status} [{run.Id}]: {run.LastError?.Message ?? "Unknown"}");
-                }
-
-                if (run.Status == RunStatus.RequiresAction)
-                {
-                    List<RunStep> activeSteps = [];
-                    await foreach (var step in client.GetRunStepsAsync(run.ThreadId, run.Id, cancellationToken: cancellationToken).ConfigureAwait(false))
+                    foreach (RunStepToolCall stepDetails in step.Details.ToolCalls)
                     {
-                        if (step.Status == RunStepStatus.InProgress)
-                        {
-                            activeSteps.Add(step);
-                        }
+                        toolMap[stepDetails.Id] = step.Id;
                     }
+                }
 
-                    // Capture map between the tool call and its associated step
-                    Dictionary<string, string> toolMap = [];
+                // Execute functions in parallel and post results at once.
+                FunctionCallContent[] functionCalls = activeSteps.SelectMany(step => ParseFunctionStep(agent, step)).ToArray();
+                if (functionCalls.Length > 0)
+                {
+                    // Emit function-call content
+                    ChatMessageContent functionCallMessage = GenerateFunctionCallContent(agent.GetName(), functionCalls);
+                    messages?.Add(functionCallMessage);
+
+                    FunctionResultContent[] functionResults =
+                        await functionProcessor.InvokeFunctionCallsAsync(
+                            functionCallMessage,
+                            (_) => true,
+                            functionOptions,
+                            kernel,
+                            isStreaming: true,
+                            cancellationToken).ConfigureAwait(false);
+
+                    // Process tool output
+                    ToolOutput[] toolOutputs = GenerateToolOutputs(functionResults);
+                    asyncUpdates = client.SubmitToolOutputsToRunStreamingAsync(run.ThreadId, run.Id, toolOutputs, cancellationToken);
+
                     foreach (RunStep step in activeSteps)
                     {
-                        foreach (RunStepToolCall stepDetails in step.Details.ToolCalls)
-                        {
-                            toolMap[stepDetails.Id] = step.Id;
-                        }
+                        stepFunctionResults.Add(step.Id, functionResults.Where(result => step.Id == toolMap[result.CallId!]).ToArray());
                     }
-
-                    // Execute functions in parallel and post results at once.
-                    FunctionCallContent[] functionCalls = activeSteps.SelectMany(step => ParseFunctionStep(agent, step)).ToArray();
-                    if (functionCalls.Length > 0)
-                    {
-                        // Emit function-call content
-                        ChatMessageContent functionCallMessage = GenerateFunctionCallContent(agent.GetName(), functionCalls);
-                        messages?.Add(functionCallMessage);
-
-                        FunctionResultContent[] functionResults =
-                            await functionProcessor.InvokeFunctionCallsAsync(
-                                functionCallMessage,
-                                (_) => true,
-                                functionOptions,
-                                kernel,
-                                isStreaming: true,
-                                cancellationToken).ConfigureAwait(false);
-
-                        // Process tool output
-                        ToolOutput[] toolOutputs = GenerateToolOutputs(functionResults);
-                        await asyncUpdates.DisposeAsync().ConfigureAwait(false);
-                        asyncUpdates = null;
-                        asyncUpdates = await client.SubmitToolOutputsToRunStreamingAsync(run.ThreadId, run.Id, toolOutputs, cancellationToken).ConfigureAwait(false);
-
-                        foreach (RunStep step in activeSteps)
-                        {
-                            stepFunctionResults.Add(step.Id, functionResults.Where(result => step.Id == toolMap[result.CallId!]).ToArray());
-                        }
-                    }
-                }
-
-                if (messageCreationStepsToProcess.Count > 0)
-                {
-                    logger.LogOpenAIAssistantProcessingRunMessages(nameof(InvokeAsync), run!.Id, threadId);
-
-                    foreach (RunStep step in messageCreationStepsToProcess)
-                    {
-                        await ProcessMessageCreationStepAsync(step, agent, client, messages, threadId, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    logger.LogOpenAIAssistantProcessedRunMessages(nameof(InvokeAsync), messageCreationStepsToProcess.Count, run!.Id, threadId);
                 }
             }
-            while (run?.Status != RunStatus.Completed);
-        }
-        finally
-        {
-            if (asyncUpdates is not null)
+
+            if (messageCreationStepsToProcess.Count > 0)
             {
-                await asyncUpdates.DisposeAsync().ConfigureAwait(false);
+                logger.LogOpenAIAssistantProcessingRunMessages(nameof(InvokeAsync), run!.Id, threadId);
+
+                foreach (RunStep step in messageCreationStepsToProcess)
+                {
+                    await ProcessMessageCreationStepAsync(step, agent, client, messages, threadId, cancellationToken).ConfigureAwait(false);
+                }
+
+                logger.LogOpenAIAssistantProcessedRunMessages(nameof(InvokeAsync), messageCreationStepsToProcess.Count, run!.Id, threadId);
             }
         }
+        while (run?.Status != RunStatus.Completed);
 
         logger.LogOpenAIAssistantCompletedRun(nameof(InvokeAsync), run?.Id ?? "Failed", threadId);
     }
