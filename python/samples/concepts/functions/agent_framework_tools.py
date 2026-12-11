@@ -2,6 +2,7 @@
 
 import asyncio
 
+from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
 
 from semantic_kernel import Kernel
@@ -63,7 +64,11 @@ async def main():
     ).as_agent_framework_tool(kernel=kernel)
 
     print("--- Prompt Function Result ---")
-    response = await OpenAIChatClient(model="gpt-5.6-luna").as_agent(tools=function).run("What kind of day is it?")
+    agent = Agent(
+        client=OpenAIChatClient(model="gpt-5.6-luna"),
+        tools=function,
+    )
+    response = await agent.run("What kind of day is it?")
     print(response.text)
 
 

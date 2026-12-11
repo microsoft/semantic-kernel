@@ -440,7 +440,6 @@ class KernelFunction(KernelBaseModel):
         from semantic_kernel.kernel import Kernel
 
         try:
-            # Agent Framework renamed AIFunction to FunctionTool before 1.0, so only FunctionTool is supported.
             from agent_framework import FunctionTool
 
         except ImportError as e:
