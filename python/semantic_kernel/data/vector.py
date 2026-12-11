@@ -1050,7 +1050,9 @@ class VectorStoreRecordHandler(KernelBaseModel, Generic[TKey, TModel]):
             return func(record)
         if issubclass(self.record_type, BaseModel):
             for field in self.definition.fields:
-                if field.storage_name and field.storage_name in record:
+                # A record can already be in its serializer's shape; then the logical
+                # name is present and the storage key may belong to another field.
+                if field.storage_name and field.storage_name in record and field.name not in record:
                     record[field.name] = record.pop(field.storage_name)
             return self.record_type.model_validate(record)  # type: ignore
         data_model_dict: dict[str, Any] = {}

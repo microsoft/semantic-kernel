@@ -82,12 +82,15 @@ class AttributeDict(dict[TAKey, TAValue], Generic[TAKey, TAValue]):
 
 
 class _InMemoryRecord(dict[str, Any]):
-    """A serialized record with the name of its key field."""
+    """A serialized record with the names its serializer used."""
 
-    def __init__(self, record: dict[str, Any], key_field_name: str):
-        """Keep the dumped fields and the name of their key field."""
+    def __init__(
+        self, record: dict[str, Any], key_field_name: str, serialized_field_names: dict[str, str] | None = None
+    ):
+        """Keep the dumped fields and the names they were dumped under."""
         super().__init__(record)
         self.key_field_name = key_field_name
+        self.serialized_field_names = serialized_field_names
 
 
 class ReadOnlyAttributeDict(Mapping[TAKey, TAValue], Generic[TAKey, TAValue]):
@@ -655,26 +658,56 @@ class InMemoryCollection(
         return updated_keys
 
     def _deserialize_store_models_to_dicts(self, records: Sequence[Any], **kwargs: Any) -> Sequence[dict[str, Any]]:
-        return records
+        """Restore the logical names records were stored under, when the serializer's shape is known."""
+        if not issubclass(self.record_type, BaseModel):
+            return records
+        field_names = self._serialized_field_names(self.record_type)
+        if field_names is None:
+            return records
+        serialized_names = set(field_names.values())
+        return [
+            {
+                **{key: value for key, value in record.items() if key not in serialized_names},
+                **{
+                    field.name: record[field_names[field.name]]
+                    for field in self.definition.fields
+                    if field_names[field.name] in record
+                },
+            }
+            for record in records
+        ]
+
+    def _serialized_field_names(self, record_type: type) -> dict[str, str] | None:
+        """Map each definition field to the name its serializer uses, when that is predictable."""
+        if self.definition.to_dict:
+            return None
+        if not issubclass(record_type, BaseModel):
+            # The mapping and plain object path writes fields under their storage name.
+            return {field.name: field.storage_name or field.name for field in self.definition.fields}
+        if record_type.model_dump is not BaseModel.model_dump or record_type.__pydantic_decorators__.model_serializers:
+            return None
+        if not (
+            "serialize_by_alias" in ConfigDict.__annotations__ and record_type.model_config.get("serialize_by_alias")
+        ):
+            # A plain model_dump() keeps the logical field names.
+            return {field.name: field.name for field in self.definition.fields}
+        field_names = {}
+        for field in self.definition.fields:
+            model_field = record_type.model_fields.get(field.name)
+            # model_dump(by_alias=True) uses the serialization alias, then the alias.
+            field_names[field.name] = (
+                model_field.serialization_alias or model_field.alias or field.name if model_field else field.name
+            )
+        return field_names
 
     def _serialize_data_model_to_dict(self, record: TModel, **kwargs: Any) -> OneOrList[dict[str, Any]]:
-        """Keep track of key names before records lose their model type."""
+        """Keep track of the names the serializer used before records lose their model type."""
         serialized = super()._serialize_data_model_to_dict(record, **kwargs)
-        key_field_name = self._key_field_name
-        if not self.definition.to_dict:
-            if not isinstance(record, BaseModel):
-                key_field_name = self._key_field_storage_name
-            elif (
-                type(record).model_dump is BaseModel.model_dump
-                and not type(record).__pydantic_decorators__.model_serializers
-                and "serialize_by_alias" in ConfigDict.__annotations__
-                and type(record).model_config.get("serialize_by_alias")
-                and (key_field := type(record).model_fields.get(key_field_name))
-            ):
-                key_field_name = key_field.serialization_alias or key_field_name
+        field_names = self._serialized_field_names(type(record))
+        key_field_name = self._key_field_name if field_names is None else field_names[self._key_field_name]
         if isinstance(serialized, list):
-            return [_InMemoryRecord(item, key_field_name) for item in serialized]
-        return _InMemoryRecord(serialized, key_field_name)
+            return [_InMemoryRecord(item, key_field_name, field_names) for item in serialized]
+        return _InMemoryRecord(serialized, key_field_name, field_names)
 
     def _serialize_dicts_to_store_models(self, records: Sequence[dict[str, Any]], **kwargs: Any) -> Sequence[Any]:
         return records
