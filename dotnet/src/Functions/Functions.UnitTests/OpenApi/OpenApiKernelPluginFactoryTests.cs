@@ -1040,7 +1040,7 @@ public sealed class OpenApiKernelPluginFactoryTests
         public async ValueTask DisposeAsync()
         {
             this._cancellationTokenSource.Cancel();
-            this._listener.Stop();
+            this._listener.Dispose();
             await this._serverTask.ConfigureAwait(false);
             this._cancellationTokenSource.Dispose();
         }

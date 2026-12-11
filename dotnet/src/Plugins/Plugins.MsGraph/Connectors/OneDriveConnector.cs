@@ -145,6 +145,11 @@ public class OneDriveConnector : ICloudDriveConnector
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             source.ReadAsync(buffer, offset, count, cancellationToken);
 
+#if NET
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            source.ReadAsync(buffer, cancellationToken);
+#endif
+
         public override long Seek(long offset, SeekOrigin origin) => source.Seek(offset, origin);
 
         public override void SetLength(long value) => throw new NotSupportedException();

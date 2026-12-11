@@ -449,26 +449,33 @@ internal static class SecureFileSystem
             return new SafeFileHandle(new IntPtr(descriptor), ownsHandle: true);
         }
 
-        [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "open", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
         private static extern int OpenNative(string path, int flags);
 
-        [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "openat", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
         private static extern int OpenAtDefault(SafeFileHandle directoryDescriptor, string path, int flags, uint mode);
 
-        [DllImport("libc", EntryPoint = "openat", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "openat", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
         private static extern int OpenAtMacArm64(
             SafeFileHandle directoryDescriptor, string path, int flags,
             IntPtr unused3, IntPtr unused4, IntPtr unused5, IntPtr unused6, IntPtr unused7, uint mode);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
         private static extern int Flock(SafeFileHandle descriptor, int operation);
 
-        [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "statx", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
         private static extern int StatX(SafeFileHandle descriptor, string path, int flags, uint mask, out LinuxStatX information);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
         private static extern int StatMac(SafeFileHandle descriptor, out MacStat information);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
         private static extern int StatMacX64(SafeFileHandle descriptor, out MacStat information);
 
@@ -800,6 +807,7 @@ internal static class SecureFileSystem
             internal uint FileIndexLow;
         }
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(
             string fileName,
@@ -810,15 +818,18 @@ internal static class SecureFileSystem
             uint flagsAndAttributes,
             IntPtr templateFile);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetFileInformationByHandle(
             SafeFileHandle file,
             out ByHandleFileInformation fileInformation);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint GetFileType(SafeFileHandle file);
 
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [DllImport("ntdll.dll")]
         private static extern int NtCreateFile(
             out IntPtr fileHandle,

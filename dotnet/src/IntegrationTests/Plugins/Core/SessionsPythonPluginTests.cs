@@ -191,7 +191,7 @@ public sealed class SessionsPythonPluginTests : IDisposable
 
         public HttpClient CreateClient(string name)
         {
-            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            var handler = new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true };
             var client = new HttpClient(handler, disposeHandler: false);
             this._httpClientHandlers.Add(handler);
             this._httpClients.Add(client);

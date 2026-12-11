@@ -153,85 +153,89 @@ internal static class ResponseThreadActions
             creationOptions.InputItems.Clear();
             foreach (var item in inputItems) { creationOptions.InputItems.Add(item); }
             creationOptions.StreamingEnabled = true;
-            await foreach (var streamingUpdate in agent.Client.CreateResponseStreamingAsync(creationOptions, cancellationToken).ConfigureAwait(false))
+            var streamingResult = await agent.Client.CreateResponseStreamingAsync(creationOptions, cancellationToken).ConfigureAwait(false);
+            await using (((IAsyncDisposable)streamingResult).ConfigureAwait(false))
             {
-                switch (streamingUpdate)
+                await foreach (var streamingUpdate in ((IAsyncEnumerable<StreamingResponseUpdate>)streamingResult).ConfigureAwait(false))
                 {
-                    case StreamingResponseCreatedUpdate createdUpdate:
-                        createdAt = createdUpdate.Response.CreatedAt;
-                        responseId = createdUpdate.Response.Id;
-                        modelId = createdUpdate.Response.Model;
-                        break;
-
-                    case StreamingResponseCompletedUpdate completedUpdate:
-                        response = completedUpdate.Response;
-                        message = completedUpdate.Response.ToChatMessageContent();
-                        overrideHistory.Add(message);
-                        break;
-
-                    case StreamingResponseOutputItemAddedUpdate outputItemAddedUpdate:
-                        switch (outputItemAddedUpdate.Item)
-                        {
-                            case MessageResponseItem mri:
-                                outputIndexToMessages[outputItemAddedUpdate.OutputIndex] = mri;
-                                break;
-
-                            case FunctionCallResponseItem fcri:
-                                (functionCallInfos ??= [])[outputItemAddedUpdate.OutputIndex] = new(fcri);
-                                break;
-                        }
-
-                        break;
-
-                    case StreamingResponseOutputItemDoneUpdate outputItemDoneUpdate:
-                        _ = outputIndexToMessages.Remove(outputItemDoneUpdate.OutputIndex);
-                        break;
-
-                    case StreamingResponseOutputTextDeltaUpdate outputTextDeltaUpdate:
-                        _ = outputIndexToMessages.TryGetValue(outputTextDeltaUpdate.OutputIndex, out MessageResponseItem? messageItem);
-                        lastRole = messageItem?.Role.ToAuthorRole();
-                        yield return outputTextDeltaUpdate.ToStreamingChatMessageContent(modelId, lastRole);
-
-                        break;
-
-                    case StreamingResponseFunctionCallArgumentsDeltaUpdate functionCallArgumentsDeltaUpdate:
+                    switch (streamingUpdate)
                     {
-                        if (functionCallInfos?.TryGetValue(functionCallArgumentsDeltaUpdate.OutputIndex, out FunctionCallInfo? callInfo) is true)
-                        {
-                            _ = (callInfo.Arguments ??= new()).Append(functionCallArgumentsDeltaUpdate.Delta);
-                        }
+                        case StreamingResponseCreatedUpdate createdUpdate:
+                            createdAt = createdUpdate.Response.CreatedAt;
+                            responseId = createdUpdate.Response.Id;
+                            modelId = createdUpdate.Response.Model;
+                            break;
 
-                        break;
-                    }
+                        case StreamingResponseCompletedUpdate completedUpdate:
+                            response = completedUpdate.Response;
+                            message = completedUpdate.Response.ToChatMessageContent();
+                            overrideHistory.Add(message);
+                            break;
 
-                    case StreamingResponseFunctionCallArgumentsDoneUpdate functionCallOutputDoneUpdate:
-                    {
-                        if (functionCallInfos?.TryGetValue(functionCallOutputDoneUpdate.OutputIndex, out FunctionCallInfo? callInfo) is true)
-                        {
-                            _ = functionCallInfos.Remove(functionCallOutputDoneUpdate.OutputIndex);
-
-                            functionCallUpdateContent = callInfo.ResponseItem.ToStreamingFunctionCallUpdateContent(callInfo.Arguments?.ToString() ?? string.Empty);
-
-                            yield return new StreamingChatMessageContent(
-                                lastRole ?? AuthorRole.Assistant,
-                                content: null)
+                        case StreamingResponseOutputItemAddedUpdate outputItemAddedUpdate:
+                            switch (outputItemAddedUpdate.Item)
                             {
-                                ModelId = modelId,
-                                InnerContent = functionCallOutputDoneUpdate,
-                                Items = [functionCallUpdateContent],
-                            };
+                                case MessageResponseItem mri:
+                                    outputIndexToMessages[outputItemAddedUpdate.OutputIndex] = mri;
+                                    break;
+
+                                case FunctionCallResponseItem fcri:
+                                    (functionCallInfos ??= [])[outputItemAddedUpdate.OutputIndex] = new(fcri);
+                                    break;
+                            }
+
+                            break;
+
+                        case StreamingResponseOutputItemDoneUpdate outputItemDoneUpdate:
+                            _ = outputIndexToMessages.Remove(outputItemDoneUpdate.OutputIndex);
+                            break;
+
+                        case StreamingResponseOutputTextDeltaUpdate outputTextDeltaUpdate:
+                            _ = outputIndexToMessages.TryGetValue(outputTextDeltaUpdate.OutputIndex, out MessageResponseItem? messageItem);
+                            lastRole = messageItem?.Role.ToAuthorRole();
+                            yield return outputTextDeltaUpdate.ToStreamingChatMessageContent(modelId, lastRole);
+
+                            break;
+
+                        case StreamingResponseFunctionCallArgumentsDeltaUpdate functionCallArgumentsDeltaUpdate:
+                        {
+                            if (functionCallInfos?.TryGetValue(functionCallArgumentsDeltaUpdate.OutputIndex, out FunctionCallInfo? callInfo) is true)
+                            {
+                                _ = (callInfo.Arguments ??= new()).Append(functionCallArgumentsDeltaUpdate.Delta);
+                            }
+
+                            break;
                         }
 
-                        break;
+                        case StreamingResponseFunctionCallArgumentsDoneUpdate functionCallOutputDoneUpdate:
+                        {
+                            if (functionCallInfos?.TryGetValue(functionCallOutputDoneUpdate.OutputIndex, out FunctionCallInfo? callInfo) is true)
+                            {
+                                _ = functionCallInfos.Remove(functionCallOutputDoneUpdate.OutputIndex);
+
+                                functionCallUpdateContent = callInfo.ResponseItem.ToStreamingFunctionCallUpdateContent(callInfo.Arguments?.ToString() ?? string.Empty);
+
+                                yield return new StreamingChatMessageContent(
+                                    lastRole ?? AuthorRole.Assistant,
+                                    content: null)
+                                {
+                                    ModelId = modelId,
+                                    InnerContent = functionCallOutputDoneUpdate,
+                                    Items = [functionCallUpdateContent],
+                                };
+                            }
+
+                            break;
+                        }
+
+                        case StreamingResponseErrorUpdate errorUpdate:
+                            yield return errorUpdate.ToStreamingChatMessageContent(modelId, lastRole);
+                            break;
+
+                        case StreamingResponseRefusalDoneUpdate refusalDone:
+                            yield return refusalDone.ToStreamingChatMessageContent(modelId, lastRole);
+                            break;
                     }
-
-                    case StreamingResponseErrorUpdate errorUpdate:
-                        yield return errorUpdate.ToStreamingChatMessageContent(modelId, lastRole);
-                        break;
-
-                    case StreamingResponseRefusalDoneUpdate refusalDone:
-                        yield return refusalDone.ToStreamingChatMessageContent(modelId, lastRole);
-                        break;
                 }
             }
 

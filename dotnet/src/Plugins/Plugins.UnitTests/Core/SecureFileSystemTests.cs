@@ -456,7 +456,8 @@ public sealed class SecureFileSystemTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => SecureFileSystem.OpenWrite("/dev/null", ["/dev"], out _));
     }
 
-    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
     private static extern int MakeFifo(string path, uint mode);
 
     public void Dispose()

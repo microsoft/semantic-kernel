@@ -6,7 +6,6 @@ using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Agents;
 using Microsoft.SemanticKernel.Agents.OpenAI;
 using Microsoft.SemanticKernel.ChatCompletion;
-using OpenAI;
 using OpenAI.Responses;
 using SemanticKernel.IntegrationTests.TestSettings;
 using MAAI = Microsoft.Agents.AI;
@@ -94,7 +93,7 @@ public class OpenAIResponseAgentFixture : AgentFixture
     public override async Task InitializeAsync()
     {
         OpenAIConfiguration configuration = this._configuration.GetSection("OpenAI").Get<OpenAIConfiguration>()!;
-        var options = new OpenAIClientOptions();
+        var options = new ResponsesClientOptions();
         this._responseClient = new(credential: new ApiKeyCredential(configuration.ApiKey), options: options);
 
         var kernelBuilder = Kernel.CreateBuilder();
