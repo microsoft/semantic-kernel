@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-from unittest.mock import AsyncMock, patch
+from collections.abc import AsyncGenerator
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google.genai import Client
@@ -438,6 +439,44 @@ async def test_google_ai_streaming_chat_completion_with_function_choice_behavior
             system_instruction=filter_system_message(chat_history),
         ),
     )
+
+
+@patch.object(AsyncModels, "generate_content_stream", new_callable=AsyncMock)
+async def test_google_ai_streaming_chat_completion_keeps_function_calls_from_separate_chunks(
+    mock_google_ai_model_generate_content_stream,
+    google_ai_unit_test_env,
+    chat_history: ChatHistory,
+) -> None:
+    """Test that calls to the same function streamed in separate chunks are not merged into one call."""
+    from google.genai.types import Candidate, GenerateContentResponse, Part
+
+    from semantic_kernel.contents.function_call_content import FunctionCallContent
+
+    def _chunk(city: str) -> GenerateContentResponse:
+        candidate = Candidate()
+        candidate.index = 0
+        candidate.content = Content(
+            role="model", parts=[Part.from_function_call(name="weather-get_forecast", args={"city": city})]
+        )
+        response = GenerateContentResponse()
+        response.candidates = [candidate]
+        return response
+
+    stream = MagicMock(spec=AsyncGenerator)
+    stream.__aiter__.return_value = [_chunk("Paris"), _chunk("London")]
+    mock_google_ai_model_generate_content_stream.return_value = stream
+
+    google_ai_chat_completion = GoogleAIChatCompletion()
+    all_messages = []
+    async for messages in google_ai_chat_completion.get_streaming_chat_message_contents(
+        chat_history, GoogleAIChatPromptExecutionSettings()
+    ):
+        all_messages.extend(messages)
+
+    full_message = all_messages[0] + all_messages[1]
+    function_calls = [item for item in full_message.items if isinstance(item, FunctionCallContent)]
+    assert [function_call.arguments for function_call in function_calls] == [{"city": "Paris"}, {"city": "London"}]
+    assert len({function_call.id for function_call in function_calls}) == 2
 
 
 # endregion streaming chat completion
