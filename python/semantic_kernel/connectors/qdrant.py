@@ -16,8 +16,10 @@ from qdrant_client.models import (
     Filter,
     Fusion,
     FusionQuery,
+    IsNullCondition,
     MatchAny,
     MatchValue,
+    PayloadField,
     PointStruct,
     Prefetch,
     QueryResponse,
@@ -386,12 +388,21 @@ class QdrantCollection(
                 right = self._lambda_parser(node.comparators[0])
                 op = node.ops[0]
                 match op:
-                    case ast.In():
-                        # IN: left in right (right is a list)
-                        return FieldCondition(key=left, match=MatchAny(any=right))
-                    case ast.NotIn():
-                        # NOT IN: left not in right
-                        return Filter(must_not=[FieldCondition(key=left, match=MatchAny(any=right))])
+                    case ast.In() | ast.NotIn():
+                        # IN/NOT IN: split None out because MatchAny rejects it.
+                        values = list(right)
+                        non_null = [value for value in values if value is not None]
+                        has_null = len(non_null) != len(values)
+                        conditions = []
+                        if non_null:
+                            conditions.append(FieldCondition(key=left, match=MatchAny(any=non_null)))
+                        if has_null:
+                            conditions.append(IsNullCondition(is_null=PayloadField(key=left)))
+                        if isinstance(op, ast.In):
+                            if len(conditions) == 1:
+                                return conditions[0]
+                            return Filter(should=conditions)
+                        return Filter(must_not=conditions)
                     case ast.Eq():
                         return FieldCondition(key=left, match=MatchValue(value=right))
                     case ast.NotEq():
