@@ -14,21 +14,20 @@ logger: logging.Logger = logging.getLogger(__name__)
 
 
 def filter_system_message(chat_history: ChatHistory) -> str | None:
-    """Filter the first system message from the chat history.
+    """Build the system instruction from the system and developer messages in the chat history.
 
-    If there are multiple system messages, raise an error.
-    If there are no system messages, return None.
+    At most one system message and one developer message are allowed; more raise an error.
+    Gemini has no developer role and the chat contents skip it, so a developer message is
+    joined into the system instruction, in history order. Returns None if there are neither.
     """
-    if len([message for message in chat_history if message.role == AuthorRole.SYSTEM]) > 1:
-        raise ServiceInvalidRequestError(
-            "Multiple system messages in chat history. Only one system message is expected."
-        )
+    instructions = [m for m in chat_history if m.role in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)]
+    for role in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER):
+        if sum(m.role == role for m in instructions) > 1:
+            raise ServiceInvalidRequestError(
+                f"Multiple {role.value} messages in chat history. Only one {role.value} message is expected."
+            )
 
-    for message in chat_history:
-        if message.role == AuthorRole.SYSTEM:
-            return message.content
-
-    return None
+    return "\n\n".join(m.content for m in instructions) if instructions else None
 
 
 FUNCTION_CHOICE_TYPE_TO_GOOGLE_FUNCTION_CALLING_MODE = {
