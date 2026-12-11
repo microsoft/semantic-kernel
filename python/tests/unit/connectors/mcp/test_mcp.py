@@ -11,6 +11,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from semantic_kernel import Kernel
 from semantic_kernel.connectors.mcp import (
+    MCP_LIST_MAX_PAGES,
     MCPSsePlugin,
     MCPStdioPlugin,
     MCPStreamableHttpPlugin,
@@ -230,6 +231,94 @@ async def test_mcp_tool_and_prompt_names_can_reload_existing_mcp_functions():
 
     assert plugin.safe_prompt is not first_prompt
     assert plugin.safe_prompt.__kernel_function_description__ == "second prompt"
+
+
+async def test_mcp_tools_and_prompts_are_loaded_from_all_pages():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor="tools-2"),
+        ListToolsResult(tools=[Tool(name="tool_2", inputSchema={})]),
+    ]
+    session.list_prompts.side_effect = [
+        types.ListPromptsResult(prompts=[types.Prompt(name="prompt_1", arguments=[])], nextCursor="prompts-2"),
+        types.ListPromptsResult(prompts=[types.Prompt(name="prompt_2", arguments=[])]),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+    await plugin.load_prompts()
+
+    assert hasattr(plugin, "tool_1")
+    assert hasattr(plugin, "tool_2")
+    assert hasattr(plugin, "prompt_1")
+    assert hasattr(plugin, "prompt_2")
+    assert session.list_tools.await_args_list[1].kwargs["params"].cursor == "tools-2"
+    assert session.list_prompts.await_args_list[1].kwargs["params"].cursor == "prompts-2"
+
+
+async def test_mcp_tool_pagination_follows_empty_string_cursor():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor=""),
+        ListToolsResult(tools=[Tool(name="tool_2", inputSchema={})]),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+
+    assert session.list_tools.await_args_list[1].kwargs["params"].cursor == ""
+    assert hasattr(plugin, "tool_2")
+
+
+async def test_mcp_tool_pagination_stops_on_repeated_cursor():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor="same"),
+        ListToolsResult(tools=[Tool(name="tool_2", inputSchema={})], nextCursor="same"),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+
+    assert session.list_tools.await_count == 2
+    assert hasattr(plugin, "tool_2")
+
+
+async def test_mcp_tool_pagination_stops_after_max_pages(caplog):
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name=f"tool_{i}", inputSchema={})], nextCursor=f"page-{i + 1}")
+        for i in range(MCP_LIST_MAX_PAGES)
+    ]
+    plugin.session = session
+
+    with caplog.at_level(logging.WARNING, logger="semantic_kernel.connectors.mcp"):
+        await plugin.load_tools()
+
+    assert session.list_tools.await_count == MCP_LIST_MAX_PAGES
+    assert hasattr(plugin, f"tool_{MCP_LIST_MAX_PAGES - 1}")
+    assert f"after {MCP_LIST_MAX_PAGES} pages" in caplog.text
+
+
+async def test_mcp_tool_pagination_keeps_earlier_pages_when_a_page_fails(caplog):
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="tool_1", inputSchema={})], nextCursor="page-2"),
+        Exception("page 2 failed"),
+    ]
+    plugin.session = session
+
+    with caplog.at_level(logging.WARNING, logger="semantic_kernel.connectors.mcp"):
+        await plugin.load_tools()
+
+    assert hasattr(plugin, "tool_1")
+    assert "Failed to load a page of MCP tools" in caplog.text
+    assert "page 2 failed" in caplog.text
 
 
 async def test_mcp_plugin_failed_get_session():
