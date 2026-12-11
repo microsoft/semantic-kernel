@@ -6,6 +6,7 @@ import logging
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, Final, Generic, Self, TypeVar
+from uuid import UUID
 
 from pydantic import SecretStr, field_validator, model_validator
 from weaviate import WeaviateAsyncClient, use_async_with_embedded, use_async_with_local, use_async_with_weaviate_cloud
@@ -516,40 +517,58 @@ class WeaviateCollection(
         """Create a data object from a record based on the data model definition."""
         records_in_store_model: list[DataObject[dict[str, Any], None]] = []
         for record in records:
-            properties = {field.storage_name or field.name: record[field.name] for field in self.definition.data_fields}
+            record = self._storage_keyed(record)
+            properties = {
+                field.storage_name or field.name: record[field.storage_name or field.name]
+                for field in self.definition.data_fields
+            }
             # If key is None, Weaviate will generate a UUID
-            key = record[self.definition.key_field.storage_name or self.definition.key_field.name]
+            key = record[self.definition.key_field_storage_name]
             if self.named_vectors:
                 vectors = {
-                    vector.storage_name or vector.name: record[vector.name] for vector in self.definition.vector_fields
+                    vector.storage_name or vector.name: record[vector.storage_name or vector.name]
+                    for vector in self.definition.vector_fields
                 }
             else:
                 vectors = record[self.definition.vector_fields[0].storage_name or self.definition.vector_fields[0].name]
             records_in_store_model.append(DataObject(properties=properties, uuid=key, vector=vectors))
         return records_in_store_model
 
+    def _storage_keyed(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Return the record keyed by storage names."""
+        keyed = dict(record)
+        for field in self.definition.fields:
+            storage_name = field.storage_name or field.name
+            if storage_name != field.name and storage_name not in keyed and field.name in keyed:
+                keyed[storage_name] = keyed.pop(field.name)
+        return keyed
+
     @override
     def _deserialize_store_models_to_dicts(self, records: Sequence[Any], **kwargs: Any) -> Sequence[dict[str, Any]]:
         records_in_dict: list[dict[str, Any]] = []
         for record in records:
             properties = {
-                field.name: record.properties[field.storage_name or field.name]
+                field.storage_name or field.name: record.properties[field.storage_name or field.name]
                 for field in self.definition.data_fields
                 if (field.storage_name or field.name) in record.properties
             }
-            key = {self.definition.key_field.name: record.uuid}
+            key = {
+                self.definition.key_field_storage_name: (
+                    str(record.uuid) if isinstance(record.uuid, UUID) else record.uuid
+                )
+            }
             if not record.vector:
                 records_in_dict.append(properties | key)
             else:
                 if self.named_vectors:
                     vectors = {
-                        vector.name: record.vector[vector.storage_name or vector.name]
+                        vector.storage_name or vector.name: record.vector[vector.storage_name or vector.name]
                         for vector in self.definition.vector_fields
                         if (vector.storage_name or vector.name) in record.vector
                     }
                 else:
                     vector_field = self.definition.vector_fields[0]
-                    vectors = {vector_field.name: record.vector["default"]}
+                    vectors = {vector_field.storage_name or vector_field.name: record.vector["default"]}
                 records_in_dict.append(properties | key | vectors)
         return records_in_dict
 

@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 from unittest.mock import ANY, AsyncMock, patch
+from uuid import UUID
 
 import pytest
 from weaviate import WeaviateAsyncClient
@@ -427,6 +428,62 @@ async def test_weaviate_collection_deserialize_data(
         await collection.get(key=data.id)
 
         mock_inner_get.assert_called_once_with([data.id], include_vectors=False, options=None)
+
+
+@pytest.mark.parametrize("model_kind", ["dict", "dataclass", "pydantic"])
+@pytest.mark.parametrize("aliased_field", [None, "key", "data", "vector"])
+@pytest.mark.parametrize("named_vectors", [True, False])
+async def test_weaviate_storage_names_round_trip(
+    mock_async_client,
+    clear_weaviate_env,
+    definition,
+    dataclass_vector_data_model,
+    record_type,
+    model_kind,
+    aliased_field,
+    named_vectors,
+) -> None:
+    model_type = {"dict": dict, "dataclass": dataclass_vector_data_model, "pydantic": record_type}[model_kind]
+    if aliased_field:
+        field = {
+            "key": definition.key_field,
+            "data": definition.data_fields[0],
+            "vector": definition.vector_fields[0],
+        }[aliased_field]
+        field.storage_name = f"stored_{field.name}"
+
+    collection = WeaviateCollection(
+        record_type=model_type,
+        definition=definition,
+        collection_name="TestCollection",
+        named_vectors=named_vectors,
+        async_client=mock_async_client,
+        env_file_path="fake_env_file_path.env",
+    )
+    first_id = "00000000-0000-0000-0000-000000000001"
+    second_id = "00000000-0000-0000-0000-000000000002"
+
+    def make_record(key, content, vector):
+        if model_kind == "dict":
+            return {"id": key, "content": content, "vector": vector}
+        return model_type(id=key, content=content, vector=vector)
+
+    records = [
+        make_record(first_id, "alpha", [1.0, 0.0, 0.0, 0.0, 0.0]),
+        make_record(second_id, "beta", [0.0, 1.0, 0.0, 0.0, 0.0]),
+    ]
+
+    stored_records = await collection.serialize(records)
+    returned_records = [
+        DataObject(
+            properties=stored.properties,
+            uuid=UUID(str(stored.uuid)),
+            vector=stored.vector if named_vectors else {"default": stored.vector},
+        )
+        for stored in stored_records
+    ]
+
+    assert collection.deserialize(returned_records, include_vectors=True) == records
 
 
 def test_weaviate_collection_build_filter_keeps_apostrophes(clear_weaviate_env, record_type, definition) -> None:

@@ -233,6 +233,66 @@ async def test_upsert_embed(collection):
         )
 
 
+@mark.parametrize("model_kind", ["dict", "dataclass", "pydantic"])
+@mark.parametrize("aliased_field", [None, "key", "data", "vector"])
+@mark.parametrize("integrated_embeddings", [False, True])
+async def test_storage_names_round_trip(
+    collection,
+    definition,
+    dataclass_vector_data_model,
+    record_type,
+    model_kind,
+    aliased_field,
+    integrated_embeddings,
+):
+    model_type = {"dict": dict, "dataclass": dataclass_vector_data_model, "pydantic": record_type}[model_kind]
+    collection.record_type = model_type
+    if aliased_field:
+        field = {
+            "key": definition.key_field,
+            "data": definition.data_fields[0],
+            "vector": definition.vector_fields[0],
+        }[aliased_field]
+        field.storage_name = f"stored_{field.name}"
+    if integrated_embeddings:
+        collection.embed_settings = {"model": "test-model"}
+
+    def make_record(key, content, vector):
+        if model_kind == "dict":
+            return {"id": key, "content": content, "vector": vector}
+        return model_type(id=key, content=content, vector=vector)
+
+    records = [
+        make_record("first", "alpha", None if integrated_embeddings else [1.0, 0.0, 0.0, 0.0, 0.0]),
+        make_record("second", "beta", None if integrated_embeddings else [0.0, 1.0, 0.0, 0.0, 0.0]),
+    ]
+
+    stored_records = await collection.serialize(records)
+
+    assert collection.deserialize(stored_records, include_vectors=True) == records
+
+
+async def test_grpc_storage_names_are_normalized(collection, definition):
+    definition.key_field.storage_name = "stored_id"
+    definition.data_fields[0].storage_name = "stored_content"
+    definition.vector_fields[0].storage_name = "stored_vector"
+
+    class FakePineconeGRPC:
+        pass
+
+    with patch("semantic_kernel.connectors.pinecone.PineconeGRPC", FakePineconeGRPC):
+        grpc_collection = collection.model_copy(update={"client": FakePineconeGRPC()})
+        stored = grpc_collection._record_to_pinecone_vector({
+            "id": "test_id",
+            "content": "test_content",
+            "vector": [1.0, 0.0, 0.0, 0.0, 0.0],
+        })
+
+    assert stored.id == "test_id"
+    assert stored.values == [1.0, 0.0, 0.0, 0.0, 0.0]
+    assert stored.metadata == {"stored_content": "test_content"}
+
+
 async def test_get(collection):
     record = {
         "id": "test_id",
