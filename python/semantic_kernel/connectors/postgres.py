@@ -721,7 +721,7 @@ class PostgresCollection(
 
         async with self.connection_pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                sql.SQL("DROP TABLE {schema}.{table} CASCADE").format(
+                sql.SQL("DROP TABLE IF EXISTS {schema}.{table} CASCADE").format(
                     schema=sql.Identifier(self.db_schema), table=sql.Identifier(self.collection_name)
                 ),
             )
