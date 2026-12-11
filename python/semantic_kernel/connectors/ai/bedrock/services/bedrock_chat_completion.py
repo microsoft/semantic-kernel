@@ -173,7 +173,7 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
         messages: list[dict[str, Any]] = []
 
         for message in chat_history.messages:
-            if message.role == AuthorRole.SYSTEM:
+            if message.role in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER):
                 continue
             messages.append(MESSAGE_CONVERTERS[message.role](message))
 
@@ -185,7 +185,7 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
         messages: list[dict[str, Any]] = []
 
         for message in chat_history.messages:
-            if message.role != AuthorRole.SYSTEM:
+            if message.role not in (AuthorRole.SYSTEM, AuthorRole.DEVELOPER):
                 continue
             messages.append(MESSAGE_CONVERTERS[message.role](message))
 

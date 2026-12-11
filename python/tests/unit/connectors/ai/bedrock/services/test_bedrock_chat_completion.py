@@ -369,3 +369,22 @@ async def test_bedrock_streaming_chat_completion_invalid_event(
 
 
 # endregion
+
+
+@patch.object(boto3, "client", return_value=Mock())
+def test_prepare_chat_history_for_request_with_developer_message(mock_client, bedrock_unit_test_env) -> None:
+    """A developer message belongs in the system blocks, not in the messages."""
+    bedrock_chat_completion = BedrockChatCompletion()
+
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Always answer in French.")
+    chat_history.add_system_message("Be brief.")
+    chat_history.add_user_message("User message")
+
+    assert bedrock_chat_completion._prepare_chat_history_for_request(chat_history) == [
+        {"role": "user", "content": [{"text": "User message"}]}
+    ]
+    assert bedrock_chat_completion._prepare_system_messages_for_request(chat_history) == [
+        {"text": "Always answer in French."},
+        {"text": "Be brief."},
+    ]
