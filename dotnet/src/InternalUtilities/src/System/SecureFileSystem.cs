@@ -219,6 +219,8 @@ internal static class SecureFileSystem
         private const int ReadOnly = 0;
         private const int WriteOnly = 1;
         private const int ReadWrite = 2;
+        private const int GetFileStatusFlags = 3; // F_GETFL on Linux and macOS.
+        private const int SetFileStatusFlags = 4; // F_SETFL on Linux and macOS.
         private const int LinuxPathOnly = 0x200000;
         private const uint DefaultPermissions = 0x1B6; // 0666, reduced by the process umask.
         private const int AlreadyExists = 17;
@@ -303,6 +305,10 @@ internal static class SecureFileSystem
                 // Nonblocking open prevents a substituted pipe from hanging before we can
                 // inspect the handle. Only ordinary files may reach the returned FileStream.
                 CheckFile(fileHandle, rejectReadOnly);
+                // Clear O_NONBLOCK once the handle is verified as a regular file. In .NET 11+,
+                // FileStream treats handles with O_NONBLOCK as asynchronous on Unix, which
+                // breaks synchronous and seek-based consumers such as OpenXML/ZipPackage and StreamContent.
+                ClearNonBlockingFlag(fileHandle);
                 if (Flock(fileHandle, (share == FileShare.None ? 2 : 1) | 4) != 0)
                 {
                     throw new IOException("The file is in use.");
@@ -448,6 +454,48 @@ internal static class SecureFileSystem
 
             return new SafeFileHandle(new IntPtr(descriptor), ownsHandle: true);
         }
+
+        private static void ClearNonBlockingFlag(SafeFileHandle handle)
+        {
+            var flags = FcntlGet(handle, GetFileStatusFlags);
+            if (flags < 0)
+            {
+                throw new IOException($"Could not read file status flags. Native error: {Marshal.GetLastWin32Error()}.");
+            }
+
+            var updatedFlags = flags & ~GetNonBlockingFlag();
+            if (updatedFlags == flags)
+            {
+                return;
+            }
+
+            var result = RuntimeInformation.IsOSPlatform(OSPlatform.OSX) &&
+                         RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                // Apple's ARM64 fcntl reads its variadic flags argument from the stack,
+                // not a register. Fill the six remaining argument registers so updatedFlags
+                // lands on the stack, matching OpenAtMacArm64.
+                ? FcntlSetMacArm64(handle, SetFileStatusFlags,
+                    IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, new IntPtr(updatedFlags))
+                : FcntlSetDefault(handle, SetFileStatusFlags, updatedFlags);
+            if (result != 0)
+            {
+                throw new IOException($"Could not clear non-blocking mode on the open file. Native error: {Marshal.GetLastWin32Error()}.");
+            }
+        }
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        private static extern int FcntlGet(SafeFileHandle descriptor, int command);
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        private static extern int FcntlSetDefault(SafeFileHandle descriptor, int command, int arg);
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+        private static extern int FcntlSetMacArm64(
+            SafeFileHandle descriptor, int command,
+            IntPtr unused2, IntPtr unused3, IntPtr unused4, IntPtr unused5, IntPtr unused6, IntPtr unused7, IntPtr arg);
 
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
         [DllImport("libc", EntryPoint = "open", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
