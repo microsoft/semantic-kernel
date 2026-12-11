@@ -24,6 +24,7 @@ from semantic_kernel.data.vector import (
     VectorStore,
     VectorStoreCollection,
     VectorStoreCollectionDefinition,
+    _FoldUnaryNumericConstants,
 )
 from semantic_kernel.exceptions import VectorSearchExecutionException, VectorStoreModelValidationError
 from semantic_kernel.exceptions.vector_store_exceptions import VectorStoreModelException, VectorStoreOperationException
@@ -789,6 +790,15 @@ class InMemoryCollection(
             tree = ast.parse(filter_str, mode="eval")
         except SyntaxError as e:
             raise VectorStoreOperationException(f"Filter string is not valid Python: {e}") from e
+
+        # Count the nodes as written, before folding: the folder recurses, so a long chain of unary
+        # minus signs would raise RecursionError, and folding must not bring a tree under the limit.
+        if sum(1 for _ in ast.walk(tree)) > self.max_filter_ast_node_count:
+            raise VectorStoreOperationException("Filter expression exceeds the maximum allowed complexity.")
+
+        # Fold negative literals such as `-5` into constants, as other connectors do (#14571),
+        # so they pass the allowlist without allowing unary minus in general.
+        tree = _FoldUnaryNumericConstants().visit(tree)
 
         # Only allow lambda expressions at the top level
         if not (isinstance(tree, ast.Expression) and isinstance(tree.body, ast.Lambda)):
