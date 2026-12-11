@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 import pytest_asyncio
+from pydantic import BaseModel
 from psycopg import AsyncConnection, AsyncCursor, ProgrammingError
 from psycopg_pool import AsyncConnectionPool
 from pytest import fixture
@@ -355,6 +356,36 @@ async def test_upsert_records(vector_store: PostgresStore, mock_cursor: Mock) ->
     assert values[0] == (1, [1.0, 2.0, 3.0])
     assert values[1] == (2, [4.0, 5.0, 6.0])
     assert values[2] == (3, [5.0, 6.0, 1.0])
+
+
+async def test_upsert_pydantic_records_with_storage_names(vector_store: PostgresStore, mock_cursor: Mock) -> None:
+    @vectorstoremodel
+    class PydanticDataModel(BaseModel):
+        id: Annotated[int, VectorStoreField("key", storage_name="record_id")]
+        label: Annotated[str, VectorStoreField("data", storage_name="label_text")] = ""
+        embedding: Annotated[
+            list[float],
+            VectorStoreField(
+                "vector",
+                type="float",
+                dimensions=3,
+                index_kind=IndexKind.HNSW,
+                distance_function=DistanceFunction.COSINE_SIMILARITY,
+            ),
+        ] = [0.0, 0.0, 0.0]
+
+    collection = vector_store.get_collection(collection_name="test_collection", record_type=PydanticDataModel)
+    keys = await collection.upsert([PydanticDataModel(id=1, label="one", embedding=[1.0, 2.0, 3.0])])
+
+    assert keys == [1]
+    execute_args, _ = mock_cursor.executemany.call_args
+    assert execute_args[0].as_string() == (
+        'INSERT INTO "public"."test_collection" ("record_id", "label_text", "embedding") '
+        "VALUES (%s, %s, %s) "
+        'ON CONFLICT ("record_id") DO UPDATE SET "label_text" = EXCLUDED."label_text", '
+        '"embedding" = EXCLUDED."embedding"'
+    )
+    assert execute_args[1] == [(1, "one", [1.0, 2.0, 3.0])]
 
 
 async def test_get_records(vector_store: PostgresStore, mock_cursor: Mock) -> None:
