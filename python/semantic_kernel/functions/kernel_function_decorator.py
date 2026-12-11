@@ -3,11 +3,34 @@
 import logging
 import types
 from collections.abc import Callable
-from inspect import Parameter, Signature, isasyncgenfunction, isclass, isgeneratorfunction, signature
-from typing import Annotated, Any, ForwardRef, Union, get_args, get_origin
+from inspect import Parameter, Signature, getclosurevars, isasyncgenfunction, isclass, isgeneratorfunction, signature
+from typing import Annotated, Any, ForwardRef, Literal, Union, get_args, get_origin, get_type_hints
 
 NoneType = type(None)
 logger = logging.getLogger(__name__)
+
+
+def _resolve_forward_references(func: Callable[..., object], func_sig: Signature) -> Signature:
+    """Resolve nested forward references using the decorated function's namespace."""
+    try:
+        closure_vars = getclosurevars(func)
+        type_hints = get_type_hints(
+            func,
+            globalns=getattr(func, "__globals__", None),
+            localns=closure_vars.nonlocals,
+            include_extras=True,
+        )
+    except (AttributeError, NameError, TypeError):
+        return func_sig
+
+    parameters = [
+        parameter.replace(annotation=type_hints.get(parameter.name, parameter.annotation))
+        for parameter in func_sig.parameters.values()
+    ]
+    return func_sig.replace(
+        parameters=parameters,
+        return_annotation=type_hints.get("return", func_sig.return_annotation),
+    )
 
 
 def kernel_function(
@@ -65,7 +88,7 @@ def kernel_function(
         setattr(func, "__kernel_function_name__", name or getattr(func, "__name__", "unknown"))
         setattr(func, "__kernel_function_streaming__", isasyncgenfunction(func) or isgeneratorfunction(func))
         logger.debug(f"Parsing decorator for function: {getattr(func, '__kernel_function_name__')}")
-        func_sig = signature(func, eval_str=True)
+        func_sig = _resolve_forward_references(func, signature(func, eval_str=True))
 
         annotations = _process_signature(func_sig)
         logger.debug(f"{annotations=}")
@@ -102,14 +125,14 @@ def _get_non_none_type(args: tuple) -> Any:
 def _get_underlying_type(annotation: Any) -> Any:
     """Get the underlying type of the annotation."""
     if isinstance(annotation, types.UnionType):
-        return _get_non_none_type(annotation.__args__)
+        return _get_non_none_type(annotation.__args__) or annotation
 
     if hasattr(annotation, "__origin__"):
         if annotation.__origin__ is Union:
-            return _get_non_none_type(get_args(annotation))
+            return _get_non_none_type(get_args(annotation)) or annotation
 
         if isinstance(annotation.__origin__, types.UnionType):
-            return _get_non_none_type(annotation.__origin__.__args__)
+            return _get_non_none_type(annotation.__origin__.__args__) or annotation.__origin__
 
         return annotation.__origin__
 
@@ -127,6 +150,18 @@ def _is_nullable(annotation: Any) -> bool:
     return False
 
 
+def _has_unresolved_forward_reference(annotation: Any) -> bool:
+    if isinstance(annotation, (ForwardRef, str)):
+        return True
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return False
+    args = get_args(annotation)
+    if origin is Annotated:
+        return bool(args) and _has_unresolved_forward_reference(args[0])
+    return any(_has_unresolved_forward_reference(arg) for arg in args)
+
+
 def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
     """Process the signature of the function."""
     annotations = []
@@ -142,7 +177,7 @@ def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
             underlying_type = _get_underlying_type(annotation)
         else:
             underlying_type = annotation
-        parsed_annotation["type_object"] = underlying_type
+        parsed_annotation["type_object"] = None if _has_unresolved_forward_reference(annotation) else underlying_type
         parsed_annotation["is_nullable"] = _is_nullable(annotation)
         annotations.append(parsed_annotation)
 
