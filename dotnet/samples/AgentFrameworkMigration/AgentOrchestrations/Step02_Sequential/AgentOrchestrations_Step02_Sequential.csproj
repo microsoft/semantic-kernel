@@ -13,6 +13,8 @@
     <PackageReference Include="Microsoft.Agents.AI.Abstractions" />
     <PackageReference Include="Microsoft.Agents.AI.OpenAI" />
     <PackageReference Include="Microsoft.Agents.AI.Workflows" />
+    <!-- Override vulnerable transitive OpenTelemetry.Api 1.13.1 (GHSA-g94r-2vxg-569j) from Microsoft.Agents.AI.Workflows 1.0.0 -->
+    <PackageReference Include="OpenTelemetry.Api" />
   </ItemGroup>
 
   <ItemGroup>
