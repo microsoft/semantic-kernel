@@ -104,12 +104,15 @@ def format_assistant_message(message: ChatMessageContent) -> list[Part]:
             if item.text:
                 parts.append(Part.from_text(text=item.text))
         elif isinstance(item, FunctionCallContent):
+            # Use the same name as the function declaration and the function response, not the kernel's
+            # fully qualified name, so the call in the history matches the declared tool.
+            gemini_function_name = item.custom_fully_qualified_name(GEMINI_FUNCTION_NAME_SEPARATOR)
             thought_signature = item.metadata.get("thought_signature") if item.metadata else None
             if thought_signature:
                 parts.append(
                     Part(
-                        function_call={
-                            "name": item.name,  # type: ignore[arg-type]
+                        function_call={  # type: ignore[arg-type]
+                            "name": gemini_function_name,
                             "args": json.loads(item.arguments) if isinstance(item.arguments, str) else item.arguments,
                         },
                         thought_signature=thought_signature,
@@ -118,7 +121,7 @@ def format_assistant_message(message: ChatMessageContent) -> list[Part]:
             else:
                 parts.append(
                     Part.from_function_call(
-                        name=item.name,  # type: ignore[arg-type]
+                        name=gemini_function_name,
                         args=json.loads(item.arguments) if isinstance(item.arguments, str) else item.arguments,  # type: ignore[arg-type]
                     )
                 )
