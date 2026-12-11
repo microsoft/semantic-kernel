@@ -101,7 +101,13 @@ def _format_tool_message(message: ChatMessageContent) -> Message:
     if not function_result_items:
         raise ValueError("Tool message must have a function result content item.")
 
-    return Message(role="tool", content=str(function_result_items[0].result))
+    # The tool name tells the model which tool produced this result. It uses the same fully qualified
+    # name as the assistant tool call.
+    return Message(
+        role="tool",
+        content=str(function_result_items[0].result),
+        tool_name=function_result_items[0].name or function_result_items[0].function_name,
+    )
 
 
 MESSAGE_CONVERTERS: dict[AuthorRole, Callable[[ChatMessageContent], Message]] = {

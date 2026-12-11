@@ -196,6 +196,16 @@ def test_message_converters_tool_with_result() -> None:
     assert result["content"] == fr_content.result, "Expected content to match the function result."
 
 
+def test_message_converters_tool_with_result_sets_tool_name() -> None:
+    """Test that the tool message names the function it is the result of, matching the assistant tool call."""
+    fr_content = FunctionResultContent(id="call_1", result="Sunny", function_name="get_weather", plugin_name="Weather")
+    tool_message = ChatMessageContent(role=AuthorRole.TOOL, items=[fr_content])
+
+    result = MESSAGE_CONVERTERS[AuthorRole.TOOL](tool_message)
+
+    assert result["tool_name"] == "Weather-get_weather"
+
+
 def test_message_converters_tool_missing_function_result_content(mock_tool_message_content: ChatMessageContent) -> None:
     """Test that if no FunctionResultContent is present, ValueError is raised."""
     # Arrange
