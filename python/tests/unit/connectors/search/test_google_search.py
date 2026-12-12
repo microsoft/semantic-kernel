@@ -11,7 +11,7 @@ from semantic_kernel.connectors.google_search import (
     GoogleSearchResponse,
     GoogleSearchResult,
 )
-from semantic_kernel.data.text_search import TextSearchResult
+from semantic_kernel.data.text_search import SearchOptions, TextSearchResult
 from semantic_kernel.exceptions import ServiceInitializationError, ServiceInvalidRequestError
 
 
@@ -168,6 +168,21 @@ async def test_google_search_includes_total_count(google_search) -> None:
 )
 def test_parse_filter_lambda_valid(google_search, filter_lambda, expected):
     assert google_search._parse_filter_lambda(filter_lambda) == expected
+
+
+def test_callable_filter_on_assignment_line(google_search):
+    """Test that a lambda filter defined on an assignment line is applied, not dropped."""
+    options = SearchOptions(filter=lambda x: x.cr == "countryUS")
+
+    assert "&cr=countryUS" in google_search._build_query("test query", options)
+
+
+@pytest.mark.parametrize("use_us,expected", [(True, "countryUS"), (False, "countryCA")])
+def test_callable_filter_uses_only_the_lambda_passed_in(google_search, use_us, expected):
+    """Test that a lambda filter is applied, not another lambda on the same source line."""
+    f = (lambda x: x.cr == "countryUS") if use_us else (lambda x: x.cr == "countryCA")
+
+    assert google_search._build_query("test query", SearchOptions(filter=f)).endswith(f"&cr={expected}")
 
 
 @pytest.mark.parametrize(
