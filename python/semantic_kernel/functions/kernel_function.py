@@ -388,7 +388,8 @@ class KernelFunction(KernelBaseModel):
         metadata instance, even when the plugin name does not change.
 
         Args:
-            plugin_name (str | None): The new plugin name, or None to preserve the current one.
+            plugin_name (str | None): The new plugin name. A None or empty string
+                preserves the current plugin name (unchanged behavior).
 
         Returns:
             KernelFunction: The copied function.
@@ -396,7 +397,7 @@ class KernelFunction(KernelBaseModel):
         copied_function: KernelFunction = copy(self)
         # Keep metadata isolated across copies to avoid shared mutable state.
         copied_function.metadata = self.metadata.model_copy(deep=True)
-        if plugin_name is not None:
+        if plugin_name:
             # Assign normally (rather than via model_copy(update=...)) so that
             # validate_assignment=True runs and rejects an invalid plugin name.
             copied_function.metadata.plugin_name = plugin_name

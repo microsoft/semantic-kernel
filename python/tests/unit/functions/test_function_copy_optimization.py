@@ -89,12 +89,16 @@ class TestFunctionCopyOptimization:
         # Original metadata must remain untouched by the failed copy attempt.
         assert sample_function.metadata.plugin_name == "test_plugin"
 
-    def test_function_copy_rejects_empty_plugin_name(self, sample_function):
-        """Test that an empty string plugin name is rejected, not silently accepted."""
-        from pydantic import ValidationError
+    def test_function_copy_empty_plugin_name_preserves_current(self, sample_function):
+        """Test that an empty string plugin name is treated as no override.
 
-        with pytest.raises(ValidationError):
-            sample_function.function_copy("")
+        Preserves the prior behavior of `if plugin_name:` where an empty
+        string left the existing plugin name unchanged.
+        """
+        copy = sample_function.function_copy("")
+
+        assert copy.plugin_name == "test_plugin"
+        assert copy.metadata is not sample_function.metadata
 
     def test_function_copy_multiple_calls_same_plugin_are_isolated(self, sample_function):
         """Test that multiple copies with same plugin keep independent metadata."""
