@@ -192,15 +192,17 @@ internal sealed class RestApiOperationRunner
         RestApiOperationRunOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var url = this._urlFactory?.Invoke(operation, arguments, options) ?? this.BuildsOperationUrl(operation, arguments, options?.ServerUrlOverride, options?.ApiHostUrl);
+        var exclusions = options?.ParameterExclusions;
+        var url = this._urlFactory?.Invoke(operation, arguments, options) ?? this.BuildsOperationUrl(operation, arguments, options?.ServerUrlOverride, options?.ApiHostUrl, exclusions?.Parameters);
 
-        await ServerUrlValidator.ValidateAsync(url, this._serverUrlValidationOptions, cancellationToken).ConfigureAwait(false);
+        var validatedAddresses = await ServerUrlValidator.ValidateAsync(
+            url, this._serverUrlValidationOptions, cancellationToken).ConfigureAwait(false);
 
-        var headers = this._headersFactory?.Invoke(operation, arguments, options) ?? operation.BuildHeaders(arguments);
+        var headers = this._headersFactory?.Invoke(operation, arguments, options) ?? operation.BuildHeaders(arguments, exclusions?.Parameters);
 
-        var (Payload, Content) = this._payloadFactory?.Invoke(operation, arguments, this._enableDynamicPayload, this._enablePayloadNamespacing, options) ?? this.BuildOperationPayload(operation, arguments);
+        var (Payload, Content) = this._payloadFactory?.Invoke(operation, arguments, this._enableDynamicPayload, this._enablePayloadNamespacing, options) ?? this.BuildOperationPayload(operation, arguments, exclusions);
 
-        return await this.SendAsync(operation, url, headers, Payload, Content, options, cancellationToken).ConfigureAwait(false);
+        return await this.SendAsync(operation, url, headers, Payload, Content, options, validatedAddresses, cancellationToken).ConfigureAwait(false);
     }
 
     #region private
@@ -214,6 +216,7 @@ internal sealed class RestApiOperationRunner
     /// <param name="payload">HTTP request payload.</param>
     /// <param name="requestContent">HTTP request content.</param>
     /// <param name="options">Options for REST API operation run.</param>
+    /// <param name="validatedAddresses">DNS addresses validated for this request.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Response content and content type</returns>
     private async Task<RestApiOperationResponse> SendAsync(
@@ -223,12 +226,17 @@ internal sealed class RestApiOperationRunner
         object? payload = null,
         HttpContent? requestContent = null,
         RestApiOperationRunOptions? options = null,
+        IPAddress[]? validatedAddresses = null,
         CancellationToken cancellationToken = default)
     {
         using var requestMessage = new HttpRequestMessage(operation.Method, url);
 
 #if NET
         requestMessage.Options.Set(OpenApiKernelFunctionContext.KernelFunctionContextKey, new OpenApiKernelFunctionContext(options?.Kernel, options?.KernelFunction, options?.KernelArguments));
+        if (validatedAddresses is { Length: > 0 })
+        {
+            requestMessage.Options.Set(OpenApiHttpClientProvider.ValidatedAddressesKey, validatedAddresses);
+        }
 #else
         requestMessage.Properties.Add(OpenApiKernelFunctionContext.KernelFunctionContextKey, new OpenApiKernelFunctionContext(options?.Kernel, options?.KernelFunction, options?.KernelArguments));
 #endif
@@ -359,10 +367,13 @@ internal sealed class RestApiOperationRunner
     /// </summary>
     /// <param name="operation">The operation.</param>
     /// <param name="arguments">The operation payload arguments.</param>
+    /// <param name="exclusions">Request members removed by the filter.</param>
     /// <returns>The raw operation payload and the corresponding HttpContent.</returns>
-    private (object? Payload, HttpContent? Content) BuildOperationPayload(RestApiOperation operation, IDictionary<string, object?> arguments)
+    private (object? Payload, HttpContent? Content) BuildOperationPayload(RestApiOperation operation, IDictionary<string, object?> arguments, RestApiParameterExclusions? exclusions)
     {
-        if (operation.Payload is null && !arguments.ContainsKey(RestApiOperation.PayloadArgumentName))
+        if (exclusions?.Payload == true ||
+            (operation.Payload is null &&
+                (!arguments.ContainsKey(RestApiOperation.PayloadArgumentName) || exclusions?.MatchesExcludedArgument(RestApiOperation.PayloadArgumentName) == true)))
         {
             return (null, null);
         }
@@ -370,7 +381,9 @@ internal sealed class RestApiOperationRunner
         var mediaType = operation.Payload?.MediaType;
         if (string.IsNullOrEmpty(mediaType))
         {
-            if (!arguments.TryGetValue(RestApiOperation.ContentTypeArgumentName, out object? fallback) || fallback is not string mediaTypeFallback)
+            if (exclusions?.ContentType == true ||
+                (operation.Payload is null && exclusions?.MatchesExcludedArgument(RestApiOperation.ContentTypeArgumentName) == true) ||
+                !arguments.TryGetValue(RestApiOperation.ContentTypeArgumentName, out object? fallback) || fallback is not string mediaTypeFallback)
             {
                 throw new KernelException($"No media type is provided for the {operation.Id} operation.");
             }
@@ -391,7 +404,7 @@ internal sealed class RestApiOperationRunner
             throw new KernelException($"The media type {mediaType} of the {operation.Id} operation is not supported by {nameof(RestApiOperationRunner)}.");
         }
 
-        return payloadFactory.Invoke(operation.Payload, arguments);
+        return payloadFactory.Invoke(operation.Payload, arguments, exclusions?.PayloadProperties);
     }
 
     /// <summary>
@@ -399,8 +412,9 @@ internal sealed class RestApiOperationRunner
     /// </summary>
     /// <param name="payloadMetadata">The payload meta-data.</param>
     /// <param name="arguments">The payload arguments.</param>
+    /// <param name="excludedProperties">Payload properties removed by the filter.</param>
     /// <returns>The JSON payload the corresponding HttpContent.</returns>
-    private (object Payload, HttpContent Content) BuildJsonPayload(RestApiPayload? payloadMetadata, IDictionary<string, object?> arguments)
+    private (object Payload, HttpContent Content) BuildJsonPayload(RestApiPayload? payloadMetadata, IDictionary<string, object?> arguments, HashSet<RestApiPayloadProperty>? excludedProperties)
     {
         // Build operation payload dynamically
         if (this._enableDynamicPayload)
@@ -410,7 +424,7 @@ internal sealed class RestApiOperationRunner
                 throw new KernelException("Payload can't be built dynamically due to the missing payload metadata.");
             }
 
-            var payload = this.BuildJsonObject(payloadMetadata.Properties, arguments);
+            var payload = this.BuildJsonObject(payloadMetadata.Properties, arguments, excludedProperties);
 
             return (payload, new StringContent(payload.ToJsonString(), Encoding.UTF8, MediaTypeApplicationJson));
         }
@@ -429,19 +443,25 @@ internal sealed class RestApiOperationRunner
     /// </summary>
     /// <param name="properties">The properties.</param>
     /// <param name="arguments">The arguments.</param>
+    /// <param name="excludedProperties">Payload properties removed by the filter.</param>
     /// <param name="propertyNamespace">The namespace to add to the property name.</param>
     /// <returns>The JSON object.</returns>
-    private JsonObject BuildJsonObject(IList<RestApiPayloadProperty> properties, IDictionary<string, object?> arguments, string? propertyNamespace = null)
+    private JsonObject BuildJsonObject(IList<RestApiPayloadProperty> properties, IDictionary<string, object?> arguments, HashSet<RestApiPayloadProperty>? excludedProperties, string? propertyNamespace = null)
     {
         var result = new JsonObject();
 
         foreach (var propertyMetadata in properties)
         {
+            if (excludedProperties?.Contains(propertyMetadata) == true)
+            {
+                continue;
+            }
+
             var argumentName = this.GetArgumentNameForPayload(propertyMetadata.Name, propertyNamespace);
 
             if (propertyMetadata.Type == "object")
             {
-                var node = this.BuildJsonObject(propertyMetadata.Properties, arguments, argumentName);
+                var node = this.BuildJsonObject(propertyMetadata.Properties, arguments, excludedProperties, argumentName);
                 result.Add(propertyMetadata.Name, node);
                 continue;
             }
@@ -499,8 +519,9 @@ internal sealed class RestApiOperationRunner
     /// </summary>
     /// <param name="payloadMetadata">The payload meta-data.</param>
     /// <param name="arguments">The payload arguments.</param>
+    /// <param name="excludedProperties">Payload properties removed by the filter (not applicable to plain text).</param>
     /// <returns>The text payload and corresponding HttpContent.</returns>
-    private (object Payload, HttpContent Content) BuildPlainTextPayload(RestApiPayload? payloadMetadata, IDictionary<string, object?> arguments)
+    private (object Payload, HttpContent Content) BuildPlainTextPayload(RestApiPayload? payloadMetadata, IDictionary<string, object?> arguments, HashSet<RestApiPayloadProperty>? excludedProperties)
     {
         if (!arguments.TryGetValue(RestApiOperation.PayloadArgumentName, out object? argument) || argument is not string payload)
         {
@@ -533,12 +554,13 @@ internal sealed class RestApiOperationRunner
     /// <param name="arguments">The operation arguments.</param>
     /// <param name="serverUrlOverride">Override for REST API operation server url.</param>
     /// <param name="apiHostUrl">The URL of REST API host.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The operation Url.</returns>
-    private Uri BuildsOperationUrl(RestApiOperation operation, IDictionary<string, object?> arguments, Uri? serverUrlOverride = null, Uri? apiHostUrl = null)
+    private Uri BuildsOperationUrl(RestApiOperation operation, IDictionary<string, object?> arguments, Uri? serverUrlOverride, Uri? apiHostUrl, HashSet<RestApiParameter>? excludedParameters)
     {
-        var url = operation.BuildOperationUrl(arguments, serverUrlOverride, apiHostUrl);
+        var url = operation.BuildOperationUrl(arguments, serverUrlOverride, apiHostUrl, excludedParameters);
 
-        return new UriBuilder(url) { Query = operation.BuildQueryString(arguments) }.Uri;
+        return new UriBuilder(url) { Query = operation.BuildQueryString(arguments, excludedParameters) }.Uri;
     }
 
     /// <summary>

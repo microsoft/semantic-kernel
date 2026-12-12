@@ -6,6 +6,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -111,7 +112,7 @@ public sealed partial class SessionsPythonPlugin
     /// <summary>
     /// Uploads a file to the `/mnt/data` directory of the current session.
     /// </summary>
-    /// <param name="remoteFileName">The name of the remote file, relative to `/mnt/data`.</param>
+    /// <param name="remoteFileName">The name of the remote file, relative to `/mnt/data`. Must not be rooted or contain `.` or `..` path segments.</param>
     /// <param name="localFilePath">The path to the file on the local machine.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The metadata of the uploaded file.</returns>
@@ -120,20 +121,25 @@ public sealed partial class SessionsPythonPlugin
     /// <exception cref="InvalidOperationException">Thrown when file operations are disabled or the path is not allowed.</exception>
     [KernelFunction, Description("Uploads a file to the `/mnt/data` directory of the current session.")]
     public async Task<SessionsRemoteFileMetadata> UploadFileAsync(
-        [Description("The name of the remote file, relative to `/mnt/data`.")] string remoteFileName,
+        [Description("The name of the remote file, relative to `/mnt/data`. Must not be rooted or contain `.` or `..` path segments.")] string remoteFileName,
         [Description("The path to the file on the local machine.")] string localFilePath,
         CancellationToken cancellationToken = default)
     {
         Verify.NotNullOrWhiteSpace(remoteFileName, nameof(remoteFileName));
         Verify.NotNullOrWhiteSpace(localFilePath, nameof(localFilePath));
 
-        var validatedLocalPath = this.ValidateLocalPathForUpload(localFilePath);
+        ValidateRemoteFileName(remoteFileName);
+        this.ValidateFileUploadConfiguration();
 
-        this._logger.LogInformation("Uploading file: {LocalFilePath} to {RemoteFileName}", validatedLocalPath, remoteFileName);
+        using var localFile = SecureFileSystem.OpenRead(
+            localFilePath,
+            this._settings.AllowedUploadDirectories!,
+            out var resolvedLocalPath);
+
+        this._logger.LogInformation("Uploading file: {LocalFilePath} to {RemoteFileName}", resolvedLocalPath, remoteFileName);
 
         using var httpClient = this._httpClientFactory.CreateClient();
-
-        using var fileContent = new ByteArrayContent(File.ReadAllBytes(validatedLocalPath));
+        using var fileContent = new StreamContent(localFile);
 
         using var multipartFormDataContent = new MultipartFormDataContent()
         {
@@ -150,7 +156,7 @@ public sealed partial class SessionsPythonPlugin
     /// <summary>
     /// Downloads a file from the `/mnt/data` directory of the current session.
     /// </summary>
-    /// <param name="remoteFileName">The name of the remote file to download, relative to `/mnt/data`.</param>
+    /// <param name="remoteFileName">The name of the remote file to download, relative to `/mnt/data`. Must not be rooted or contain `.` or `..` path segments.</param>
     /// <param name="localFilePath">The path to save the downloaded file to. If not provided won't save it in the disk.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The data of the downloaded file as byte array.</returns>
@@ -161,6 +167,8 @@ public sealed partial class SessionsPythonPlugin
         CancellationToken cancellationToken = default)
     {
         Verify.NotNullOrWhiteSpace(remoteFileName, nameof(remoteFileName));
+
+        ValidateRemoteFileName(remoteFileName);
 
         string? validatedLocalPath = null;
         if (!string.IsNullOrWhiteSpace(localFilePath))
@@ -180,7 +188,11 @@ public sealed partial class SessionsPythonPlugin
         {
             try
             {
-                File.WriteAllBytes(validatedLocalPath, fileContent);
+                using var localFile = SecureFileSystem.OpenWrite(
+                    validatedLocalPath,
+                    this._settings.AllowedDownloadDirectories,
+                    out _);
+                localFile.Write(fileContent, 0, fileContent.Length);
             }
             catch (Exception ex)
             {
@@ -271,7 +283,7 @@ public sealed partial class SessionsPythonPlugin
     private async Task<HttpResponseMessage> SendAsync(HttpClient httpClient, HttpMethod method, string path, CancellationToken cancellationToken, HttpContent? httpContent = null)
     {
         // The query string is the same for all operations
-        var pathWithQueryString = $"{path}?identifier={this._settings.SessionId}&api-version={ApiVersion}";
+        var pathWithQueryString = $"{path}?identifier={Uri.EscapeDataString(this._settings.SessionId)}&api-version={ApiVersion}";
 
         var uri = new Uri(this._poolManagementEndpoint, pathWithQueryString);
 
@@ -292,13 +304,26 @@ public sealed partial class SessionsPythonPlugin
         return await httpClient.SendWithSuccessCheckAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
+    private static void ValidateRemoteFileName(string remoteFileName)
+    {
+        var hasDrivePrefix = remoteFileName.Length >= 2
+            && remoteFileName[1] == ':'
+            && char.IsLetter(remoteFileName[0]);
+
+        if (remoteFileName[0] is '/' or '\\'
+            || hasDrivePrefix
+            || remoteFileName.Split('/', '\\').Any(segment => segment is "." or ".."))
+        {
+            throw new InvalidOperationException(
+                "The remote file name must be relative and must not contain '.' or '..' path segments.");
+        }
+    }
+
     /// <summary>
-    /// Validates that the local file path is within allowed upload directories.
+    /// Validates that local file uploads are enabled and configured.
     /// </summary>
-    /// <param name="localFilePath">The local file path to validate.</param>
-    /// <returns>The canonicalized path if valid.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when file operations are disabled or the path is not allowed.</exception>
-    private string ValidateLocalPathForUpload(string localFilePath)
+    /// <exception cref="InvalidOperationException">Thrown when file uploads are disabled or allowed directories are not configured.</exception>
+    private void ValidateFileUploadConfiguration()
     {
         if (!this._settings.EnableDangerousFileUploads)
         {
@@ -311,26 +336,6 @@ public sealed partial class SessionsPythonPlugin
             throw new InvalidOperationException(
                 "File upload requires 'AllowedUploadDirectories' to be configured.");
         }
-
-        var canonicalPath = PathUtilities.GetSafeFullPath(localFilePath);
-
-        foreach (var allowedDir in this._settings.AllowedUploadDirectories)
-        {
-            var canonicalAllowedDir = PathUtilities.GetSafeFullPath(allowedDir);
-            // Ensure we match the directory correctly by appending separator
-            var separator = Path.DirectorySeparatorChar.ToString();
-            var allowedDirWithSeparator = canonicalAllowedDir.EndsWith(separator, PathUtilities.PathComparison)
-                ? canonicalAllowedDir
-                : canonicalAllowedDir + separator;
-
-            if (canonicalPath.StartsWith(allowedDirWithSeparator, PathUtilities.PathComparison))
-            {
-                return canonicalPath;
-            }
-        }
-
-        throw new InvalidOperationException(
-            $"Access denied: '{localFilePath}' is not within allowed upload directories.");
     }
 
     /// <summary>
@@ -341,26 +346,39 @@ public sealed partial class SessionsPythonPlugin
     /// <exception cref="InvalidOperationException">Thrown when the path is not allowed.</exception>
     private string ValidateLocalPathForDownload(string localFilePath)
     {
-        // If no restrictions configured, allow all paths (permissive by default for downloads)
         if (this._settings.AllowedDownloadDirectories is null || !this._settings.AllowedDownloadDirectories.Any())
         {
-            return PathUtilities.GetSafeFullPath(localFilePath);
+            throw new InvalidOperationException(
+                "Saving a download requires 'AllowedDownloadDirectories' to be configured.");
         }
 
-        var canonicalFilePath = PathUtilities.GetSafeFullPath(localFilePath);
+        var normalizedFilePath = SecureFileSystem.NormalizePath(localFilePath);
 
-        // Get the directory of the resolved target file path.
-        var targetDirectory = Path.GetDirectoryName(canonicalFilePath);
-        if (string.IsNullOrEmpty(targetDirectory))
+        string canonicalFilePath;
+        string canonicalTargetDir;
+        try
         {
-            targetDirectory = ".";
-        }
+            canonicalFilePath = PathUtilities.GetSafeFullPath(normalizedFilePath);
 
-        var canonicalTargetDir = PathUtilities.GetSafeFullPath(targetDirectory);
+            // Get the directory of the resolved target file path.
+            var targetDirectory = Path.GetDirectoryName(canonicalFilePath);
+            if (string.IsNullOrEmpty(targetDirectory))
+            {
+                targetDirectory = ".";
+            }
+
+            canonicalTargetDir = PathUtilities.GetSafeFullPath(targetDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SecurityException)
+        {
+            // Caller-path resolution failures must not disclose filesystem details.
+            throw new InvalidOperationException(
+                $"Access denied: '{localFilePath}' is not within allowed download directories.");
+        }
 
         foreach (var allowedDir in this._settings.AllowedDownloadDirectories)
         {
-            var canonicalAllowedDir = PathUtilities.GetSafeFullPath(allowedDir);
+            var canonicalAllowedDir = PathUtilities.GetSafeFullPath(SecureFileSystem.NormalizePath(allowedDir));
             // Ensure we match the directory correctly by appending separator
             var separator = Path.DirectorySeparatorChar.ToString();
             var allowedDirWithSeparator = canonicalAllowedDir.EndsWith(separator, PathUtilities.PathComparison)
