@@ -295,12 +295,14 @@ async def test_vertex_ai_streaming_chat_completion_with_function_choice_behavior
     kernel: Kernel,
     chat_history: ChatHistory,
     mock_vertex_ai_streaming_chat_completion_response_with_tool_call,
+    mock_vertex_ai_streaming_chat_completion_response,
     decorated_native_function,
 ) -> None:
     """Test streaming chat completion of VertexAIChatCompletion with function choice behavior"""
-    mock_vertex_ai_model_generate_content_async.return_value = (
-        mock_vertex_ai_streaming_chat_completion_response_with_tool_call
-    )
+    mock_vertex_ai_model_generate_content_async.side_effect = [
+        mock_vertex_ai_streaming_chat_completion_response_with_tool_call,
+        mock_vertex_ai_streaming_chat_completion_response,
+    ]
 
     settings = VertexAIChatPromptExecutionSettings(
         function_choice_behavior=FunctionChoiceBehavior.Auto(),
@@ -319,7 +321,7 @@ async def test_vertex_ai_streaming_chat_completion_with_function_choice_behavior
     ):
         all_messages.extend(messages)
 
-    assert len(all_messages) == 2, f"Expected 2 messages, got {len(all_messages)}"
+    assert len(all_messages) == 3, f"Expected 3 messages, got {len(all_messages)}"
 
     # Validate the first message
     assert all_messages[0].role == "assistant", f"Unexpected role for first message: {all_messages[0].role}"
@@ -332,6 +334,12 @@ async def test_vertex_ai_streaming_chat_completion_with_function_choice_behavior
     assert all_messages[1].role == "tool", f"Unexpected role for second message: {all_messages[1].role}"
     assert all_messages[1].content == "", f"Unexpected content for second message: {all_messages[1].content}"
     assert all_messages[1].finish_reason is None
+
+    # The auto invoke limit is reached, so a final request without function calling streams the answer
+    assert mock_vertex_ai_model_generate_content_async.call_count == 2
+    assert mock_vertex_ai_model_generate_content_async.call_args.kwargs["tools"] is None
+    assert all_messages[2].role == "assistant", f"Unexpected role for third message: {all_messages[2].role}"
+    assert all_messages[2].content == "Test content", f"Unexpected content for third message: {all_messages[2].content}"
 
 
 @patch.object(GenerativeModel, "generate_content_async", new_callable=AsyncMock)

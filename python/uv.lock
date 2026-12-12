@@ -6004,7 +6004,7 @@ requires-dist = [
     { name = "defusedxml", specifier = "~=0.7" },
     { name = "faiss-cpu", marker = "extra == 'faiss'", specifier = ">=1.10.0" },
     { name = "google-cloud-aiplatform", marker = "extra == 'google'", specifier = ">=1.114,<1.134" },
-    { name = "google-genai", marker = "extra == 'google'", specifier = ">=1.51,<2.30" },
+    { name = "google-genai", marker = "extra == 'google'", specifier = ">=1.51,<3.1" },
     { name = "ipykernel", marker = "extra == 'notebooks'", specifier = ">=6.29,<8.0" },
     { name = "jinja2", specifier = "~=3.1" },
     { name = "mcp", specifier = ">=1.26.0,<2.0" },
@@ -6025,7 +6025,7 @@ requires-dist = [
     { name = "opentelemetry-api", specifier = "~=1.24" },
     { name = "opentelemetry-sdk", specifier = "~=1.24" },
     { name = "oracledb", marker = "extra == 'oracledb'", specifier = ">=3.4.1" },
-    { name = "pandas", marker = "extra == 'pandas'", specifier = "~=2.2" },
+    { name = "pandas", marker = "extra == 'pandas'", specifier = ">=2.2,<4.0" },
     { name = "pinecone", extras = ["asyncio", "grpc"], marker = "(sys_platform == 'darwin' and extra == 'pinecone') or (sys_platform == 'linux' and extra == 'pinecone')", specifier = "~=7.0" },
     { name = "pinecone", extras = ["asyncio", "grpc"], marker = "sys_platform == 'win32' and extra == 'pinecone'", specifier = "~=7.3" },
     { name = "prance", specifier = ">=23.6.21,<26.7.20" },
@@ -6034,7 +6034,7 @@ requires-dist = [
     { name = "pybars4", specifier = "~=0.9" },
     { name = "pydantic", specifier = ">=2.0,!=2.10.0,!=2.10.1,!=2.10.2,!=2.10.3,<2.14" },
     { name = "pydantic-settings", specifier = "~=2.0" },
-    { name = "pymilvus", marker = "extra == 'milvus'", specifier = ">=2.3,<2.7" },
+    { name = "pymilvus", marker = "extra == 'milvus'", specifier = ">=2.3,<3.1" },
     { name = "pymongo", marker = "extra == 'mongo'", specifier = ">=4.8.0,<4.17" },
     { name = "pyodbc", marker = "extra == 'sql'", specifier = ">=5.2" },
     { name = "qdrant-client", marker = "extra == 'qdrant'", specifier = "~=1.10" },
@@ -6048,8 +6048,8 @@ requires-dist = [
     { name = "typing-extensions", specifier = ">=4.13" },
     { name = "usearch", marker = "extra == 'usearch'", specifier = ">=2.16,<2.25" },
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.17.0,<5.0" },
-    { name = "websockets", specifier = ">=13,<17" },
-    { name = "websockets", marker = "extra == 'realtime'", specifier = ">=13,<17" },
+    { name = "websockets", specifier = ">=13,<18" },
+    { name = "websockets", marker = "extra == 'realtime'", specifier = ">=13,<18" },
 ]
 
 [package.metadata.requires-dev]

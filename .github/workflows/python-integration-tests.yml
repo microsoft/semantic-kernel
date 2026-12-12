@@ -83,11 +83,15 @@ jobs:
           uv venv
           uv pip install --editable . --requirements pyproject.toml --all-extras --group dev --upgrade --prerelease=if-necessary-or-explicit
       - name: Google auth
+        # Google integration tests are disabled while the CI project is inaccessible.
+        # To re-enable them, restore Google auth and gcloud and remove the Google filters below.
+        if: false
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ vars.VERTEX_AI_PROJECT_ID }}
           credentials_json: ${{ secrets.VERTEX_AI_SERVICE_ACCOUNT_KEY }}
       - name: Set up gcloud
+        if: false
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Configure AWS Credentials
         # Bedrock tests are disabled while the integration credentials are invalid.
@@ -98,6 +102,9 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: Azure CLI Login
+        # Azure login is currently broken, so it is switched off and tests marked `azure` are skipped (-m "not azure").
+        # To re-enable, remove this `if: false` and the "not azure" filters below.
+        if: false
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -162,8 +169,9 @@ jobs:
           BEDROCK_AGENT_AGENT_RESOURCE_ROLE_ARN: ${{ secrets.BEDROCK_AGENT_AGENT_RESOURCE_ROLE_ARN }}
           BEDROCK_AGENT_FOUNDATION_MODEL: ${{ vars.BEDROCK_AGENT_FOUNDATION_MODEL }}
         shell: bash
+        # test_concepts.py and test_learn_resources.py connect to Azure OpenAI as soon as they are loaded, so they are left out while Azure login is switched off.
         run: |
-          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not ollama" -k "not bedrock" ./tests/integration/completions ./tests/integration/embeddings ./tests/samples ./tests/integration/cross_language
+          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/completions ./tests/integration/embeddings --ignore=./tests/samples/test_concepts.py --ignore=./tests/samples/test_learn_resources.py ./tests/samples ./tests/integration/cross_language
 
   python-merge-gate-multi-modality:
     name: Python Pre-Merge Integration Tests - Multi-Modality
@@ -202,6 +210,9 @@ jobs:
           uv venv
           uv pip install --editable . --requirements pyproject.toml --all-extras --group dev --upgrade --prerelease=if-necessary-or-explicit
       - name: Azure CLI Login
+        # Azure login is currently broken, so it is switched off and tests marked `azure` are skipped (-m "not azure").
+        # To re-enable, remove this `if: false` and the "not azure" filters below.
+        if: false
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -212,7 +223,7 @@ jobs:
         env: *integration-env
         shell: bash
         run: |
-          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal ./tests/integration/audio_to_text ./tests/integration/text_to_audio ./tests/integration/text_to_image
+          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/audio_to_text ./tests/integration/text_to_audio ./tests/integration/text_to_image
 
   python-merge-gate-agents:
     name: Python Pre-Merge Integration Tests - Agents
@@ -259,6 +270,9 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: Azure CLI Login
+        # Azure login is currently broken, so it is switched off and tests marked `azure` are skipped (-m "not azure").
+        # To re-enable, remove this `if: false` and the "not azure" filters below.
+        if: false
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -269,7 +283,7 @@ jobs:
         env: *integration-env
         shell: bash
         run: |
-          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -k "not bedrock" ./tests/integration/agents
+          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not azure" -k "not bedrock" ./tests/integration/agents
 
   python-merge-gate-ollama:
     name: Python Pre-Merge Integration Tests - Ollama
@@ -382,6 +396,9 @@ jobs:
           uv venv
           uv pip install --editable . --requirements pyproject.toml --all-extras --group dev --upgrade --prerelease=if-necessary-or-explicit
       - name: Azure CLI Login
+        # Azure login is currently broken, so it is switched off and tests marked `azure` are skipped (-m "not azure").
+        # To re-enable, remove this `if: false` and the "not azure" filters below.
+        if: false
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -392,8 +409,9 @@ jobs:
         env: *integration-env
         timeout-minutes: 15
         shell: bash
+        # test_concepts.py and test_learn_resources.py connect to Azure OpenAI as soon as they are loaded, so they are left out while Azure login is switched off.
         run: |
-          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal ./tests/integration/memory ./tests/samples
+          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/memory --ignore=./tests/samples/test_concepts.py --ignore=./tests/samples/test_learn_resources.py ./tests/samples
 
   python-integration-tests:
     name: Python Integration Tests - Scheduled run
@@ -421,12 +439,12 @@ jobs:
       # Label used to access the service container
       redis:
         # Docker Hub image
-        image: redis/redis-stack-server:latest
+        image: ${{ matrix.os == 'ubuntu-latest' && 'redis/redis-stack-server:latest' || '' }}
         ports:
           # Opens tcp port 6379 on the host and service container
           - 6379:6379
       weaviate:
-        image: cr.weaviate.io/semitechnologies/weaviate:1.26.6
+        image: ${{ matrix.os == 'ubuntu-latest' && 'cr.weaviate.io/semitechnologies/weaviate:1.33.3' || '' }}
         ports:
           - 8080:8080
           - 50051:50051
@@ -464,11 +482,14 @@ jobs:
           ollama pull ${{ vars.OLLAMA_EMBEDDING_MODEL_ID }}
           ollama list
       - name: Google auth
+        # Google integration tests are disabled while the CI project is inaccessible.
+        if: false
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ vars.VERTEX_AI_PROJECT_ID }}
           credentials_json: ${{ secrets.VERTEX_AI_SERVICE_ACCOUNT_KEY }}
       - name: Set up gcloud
+        if: false
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Configure AWS Credentials
         # Bedrock tests are disabled while the integration credentials are invalid.
@@ -485,6 +506,9 @@ jobs:
           Import-Module "$env:ProgramFiles\Azure Cosmos DB Emulator\PSModules\Microsoft.Azure.CosmosDB.Emulator"
           Start-CosmosDbEmulator
       - name: Azure CLI Login
+        # Azure login is currently broken, so it is switched off and tests marked `azure` are skipped (-m "not azure").
+        # To re-enable, remove this `if: false` and the "not azure" filters below.
+        if: false
         uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -497,7 +521,7 @@ jobs:
         shell: bash
         # Ollama tests are very unstable at the moment. It often fails to pull models from the Ollama server. Thus, Ollama is disabled for now.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama" -k "not bedrock" ./tests/integration/completions
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/completions
       - name: Run Integration Tests - Embeddings
         id: run_tests_embeddings
         env: *integration-env
@@ -505,49 +529,52 @@ jobs:
         shell: bash
         # Ollama tests are very unstable at the moment. It often fails to pull models from the Ollama server. Thus, Ollama is disabled for now.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama" -k "not bedrock" ./tests/integration/embeddings
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/embeddings
       - name: Run Integration Tests - Memory
         id: run_tests_memory
         timeout-minutes: 5
         env: *integration-env
         shell: bash
+        # Redis tests require the service container, which is only available on Linux.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal ./tests/integration/memory
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" \
+            ${{ matrix.os != 'ubuntu-latest' && '-k "not redis"' || '' }} ./tests/integration/memory
       - name: Run Integration Tests - Cross Language
         id: run_tests_cross_language
         env: *integration-env
         timeout-minutes: 5
         shell: bash
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal ./tests/integration/cross_language
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/cross_language
       - name: Run Integration Tests - Planning
         id: run_tests_planning
         env: *integration-env
         timeout-minutes: 5
         shell: bash
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal ./tests/integration/planning
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/planning
       - name: Run Integration Tests - Samples
         id: run_tests_samples
         env: *integration-env
         timeout-minutes: 5
         shell: bash
+        # test_concepts.py and test_learn_resources.py connect to Azure OpenAI as soon as they are loaded, so they are left out while Azure login is switched off.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal ./tests/samples
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" --ignore=./tests/samples/test_concepts.py --ignore=./tests/samples/test_learn_resources.py ./tests/samples
       - name: Run Integration Tests - Agents
         id: run_tests_agents
         timeout-minutes: 10
         env: *integration-env
         shell: bash
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -k "not bedrock" ./tests/integration/agents
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" -k "not bedrock" ./tests/integration/agents
       - name: Run Integration Tests - Multi-Modality
         id: run_tests_multi_modality
         timeout-minutes: 5
         env: *integration-env
         shell: bash
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal ./tests/integration/audio_to_text ./tests/integration/text_to_audio ./tests/integration/text_to_image
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not azure" ./tests/integration/audio_to_text ./tests/integration/text_to_audio ./tests/integration/text_to_image
 
   # This final job is required to satisfy the merge queue. It must only run (or succeed) if no tests failed
   python-integration-tests-check:

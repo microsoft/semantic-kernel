@@ -1,6 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import operator
 from copy import deepcopy
+from functools import reduce
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,6 +13,7 @@ from openai.types.chat.chat_completion import Choice
 from openai.types.chat.chat_completion_chunk import Choice as ChunkChoice
 from openai.types.chat.chat_completion_chunk import ChoiceDelta as ChunkChoiceDelta
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
+from openai.types.completion_usage import CompletionUsage
 
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
 from semantic_kernel.connectors.ai.open_ai.prompt_execution_settings.open_ai_prompt_execution_settings import (
@@ -530,6 +533,53 @@ async def test_scmc_prompt_execution_settings(
     )
 
 
+@pytest.mark.parametrize(
+    ("service_model_id", "settings_model_id"),
+    [("a", "b"), ("service-model", "override-model")],
+)
+@patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
+async def test_scmc_chunks_use_effective_settings_model_id_when_settings_override(
+    mock_create,
+    service_model_id,
+    settings_model_id,
+    kernel: Kernel,
+    chat_history: ChatHistory,
+    openai_unit_test_env,
+):
+    content_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[ChunkChoice(index=0, delta=ChunkChoiceDelta(content="test", role="assistant"), finish_reason="stop")],
+        created=0,
+        model=settings_model_id,
+        object="chat.completion.chunk",
+    )
+    usage_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[],
+        created=0,
+        model=settings_model_id,
+        object="chat.completion.chunk",
+        usage=CompletionUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+    )
+    stream = MagicMock(spec=AsyncStream)
+    stream.__aiter__.return_value = [content_chunk, usage_chunk]
+    mock_create.return_value = stream
+    chat_history.add_user_message("hello world")
+    settings = OpenAIChatPromptExecutionSettings(service_id="test_service_id", ai_model_id=settings_model_id)
+
+    openai_chat_completion = OpenAIChatCompletion(ai_model_id=service_model_id)
+    chunks = [
+        msg[0]
+        async for msg in openai_chat_completion.get_streaming_chat_message_contents(
+            chat_history=chat_history, settings=settings, kernel=kernel
+        )
+    ]
+
+    assert len(chunks) == 2
+    assert all(chunk.ai_model_id == settings_model_id for chunk in chunks)
+    assert reduce(operator.add, chunks).ai_model_id == settings_model_id
+
+
 @patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock, side_effect=Exception)
 async def test_cmc_general_exception(
     mock_create,
@@ -957,7 +1007,77 @@ async def test_scmc_run_out_of_auto_invoke_loop(
     ]
     # call count is the default number of auto_invoke attempts, plus the final completion
     # when there has not been a answer.
-    mock_create.call_count == 6
+    assert mock_create.call_count == 6
+    # the final completion is requested without tools
+    assert "tools" not in mock_create.call_args.kwargs
+
+
+@patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
+async def test_scmc_required_function_choice_streams_final_answer(
+    mock_create: MagicMock,
+    kernel: Kernel,
+    chat_history: ChatHistory,
+    openai_unit_test_env,
+):
+    kernel.add_function("test", kernel_function(lambda key: "test", name="test"))
+    tool_call_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[
+            ChunkChoice(
+                index=0,
+                finish_reason="tool_calls",
+                delta=ChunkChoiceDelta(
+                    role="assistant",
+                    tool_calls=[
+                        {
+                            "index": 0,
+                            "id": "test id",
+                            "function": {"name": "test-test", "arguments": '{"key": "value"}'},
+                            "type": "function",
+                        }
+                    ],
+                ),
+            )
+        ],
+        created=0,
+        model="test",
+        object="chat.completion.chunk",
+    )
+    answer_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[
+            ChunkChoice(index=0, delta=ChunkChoiceDelta(content="answer", role="assistant"), finish_reason="stop")
+        ],
+        created=0,
+        model="test",
+        object="chat.completion.chunk",
+    )
+    tool_call_stream = MagicMock(spec=AsyncStream)
+    tool_call_stream.__aiter__.return_value = [tool_call_chunk]
+    answer_stream = MagicMock(spec=AsyncStream)
+    answer_stream.__aiter__.return_value = [answer_chunk]
+    mock_create.side_effect = [tool_call_stream, answer_stream]
+    chat_history.add_user_message("hello world")
+    settings = OpenAIChatPromptExecutionSettings(
+        service_id="test_service_id", function_choice_behavior=FunctionChoiceBehavior.Required()
+    )
+
+    openai_chat_completion = OpenAIChatCompletion()
+    text = "".join([
+        str(msg[0])
+        async for msg in openai_chat_completion.get_streaming_chat_message_contents(
+            chat_history=chat_history,
+            settings=settings,
+            kernel=kernel,
+            arguments=KernelArguments(),
+        )
+        if msg[0].role == "assistant"
+    ])
+
+    # Required() allows one auto invoke attempt, after which the answer must still be streamed.
+    assert mock_create.call_count == 2
+    assert "tools" not in mock_create.call_args.kwargs
+    assert text == "answer"
 
 
 @patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
@@ -1109,3 +1229,45 @@ async def test_scmc_terminate_through_filter(
     ]
     # call count should be 1 here because we terminate
     mock_create.call_count == 1
+
+
+@patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
+async def test_scmc_every_choice_and_usage_chunk_use_settings_model_id(
+    mock_create,
+    chat_history: ChatHistory,
+    openai_unit_test_env,
+):
+    content_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[
+            ChunkChoice(index=i, delta=ChunkChoiceDelta(content="test", role="assistant"), finish_reason="stop")
+            for i in range(2)
+        ],
+        created=0,
+        model="override-model",
+        object="chat.completion.chunk",
+    )
+    usage_chunk = ChatCompletionChunk(
+        id="test_id",
+        choices=[],
+        created=0,
+        model="override-model",
+        object="chat.completion.chunk",
+        usage=CompletionUsage(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+    )
+    stream = MagicMock(spec=AsyncStream)
+    stream.__aiter__.return_value = [content_chunk, usage_chunk]
+    mock_create.return_value = stream
+    chat_history.add_user_message("hello world")
+    settings = OpenAIChatPromptExecutionSettings(
+        service_id="test_service_id", ai_model_id="override-model", number_of_responses=2
+    )
+
+    openai_chat_completion = OpenAIChatCompletion(ai_model_id="service-model")
+    batches = [
+        batch
+        async for batch in openai_chat_completion._inner_get_streaming_chat_message_contents(chat_history, settings)
+    ]
+
+    assert [len(batch) for batch in batches] == [2, 2]
+    assert all(content.ai_model_id == "override-model" for batch in batches for content in batch)
