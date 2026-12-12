@@ -182,7 +182,9 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
             ) as client:
                 response: GenerateContentResponse = await _generate_content(client)  # type: ignore[no-redef]
 
-        return [self._create_chat_message_content(response, candidate) for candidate in response.candidates]  # type: ignore
+        return [
+            self._create_chat_message_content(response, candidate) for candidate in response.candidates or [Candidate()]
+        ]
 
     @override
     @trace_streaming_chat_completion(GoogleAIBase.MODEL_PROVIDER_NAME)
@@ -216,7 +218,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
             async for chunk in _generate_content_stream(self.client):
                 yield [
                     self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                    for candidate in chunk.candidates  # type: ignore
+                    for candidate in chunk.candidates or [Candidate()]
                 ]
         elif self.service_settings.use_vertexai:
             with Client(
@@ -228,7 +230,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
                 async for chunk in _generate_content_stream(client):
                     yield [
                         self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                        for candidate in chunk.candidates  # type: ignore
+                        for candidate in chunk.candidates or [Candidate()]
                     ]
         else:
             with Client(
@@ -238,7 +240,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
                 async for chunk in _generate_content_stream(client):
                     yield [
                         self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                        for candidate in chunk.candidates  # type: ignore
+                        for candidate in chunk.candidates or [Candidate()]
                     ]
 
     @override
@@ -307,6 +309,10 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
         finish_reason: FinishReason | None = finish_reason_from_google_ai_to_semantic_kernel(candidate.finish_reason)
         response_metadata = self._get_metadata_from_response(response)
         response_metadata.update(self._get_metadata_from_candidate(candidate))
+        if not response.candidates and (response.prompt_feedback and response.prompt_feedback.block_reason):
+            # The prompt was blocked, so there is no candidate to carry a finish reason.
+            finish_reason = FinishReason.CONTENT_FILTER
+            response_metadata["block_reason"] = response.prompt_feedback.block_reason
 
         items: list[CMC_ITEM_TYPES] = []
         if candidate.content and candidate.content.parts:
@@ -362,6 +368,10 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
         finish_reason: FinishReason | None = finish_reason_from_google_ai_to_semantic_kernel(candidate.finish_reason)
         response_metadata = self._get_metadata_from_response(chunk)
         response_metadata.update(self._get_metadata_from_candidate(candidate))
+        if not chunk.candidates and (chunk.prompt_feedback and chunk.prompt_feedback.block_reason):
+            # The prompt was blocked, so there is no candidate to carry a finish reason.
+            finish_reason = FinishReason.CONTENT_FILTER
+            response_metadata["block_reason"] = chunk.prompt_feedback.block_reason
 
         items: list[STREAMING_ITEM_TYPES] = []
         if candidate.content and candidate.content.parts:
