@@ -22,7 +22,12 @@ class DocumentLoader:
         auth_callback: Callable[..., Awaitable[dict[str, str]] | None] | None,
         user_agent: str | None = HTTP_USER_AGENT,
     ):
-        """Load the manifest from the given URL."""
+        """Load the manifest from the given URL using the supplied HTTP client.
+
+        This helper does not validate network destinations. Only pass trusted URLs unless
+        your application enforces a destination policy for the actual connections made by
+        the client, including any redirects it follows.
+        """
         if user_agent is None:
             user_agent = HTTP_USER_AGENT
 
