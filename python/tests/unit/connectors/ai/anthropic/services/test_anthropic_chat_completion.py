@@ -683,7 +683,7 @@ async def test_streaming_usage_is_reported_as_completion_usage(
 )
 def test_stop_reason_maps_to_finish_reason(anthropic_unit_test_env, stop_reason, finish_reason) -> None:
     chat_completion = AnthropicChatCompletion()
-    message = Message(
+    message = Message.model_construct(
         id="msg_1",
         type="message",
         role="assistant",
@@ -693,9 +693,9 @@ def test_stop_reason_maps_to_finish_reason(anthropic_unit_test_env, stop_reason,
         stop_sequence=None,
         usage=Usage(input_tokens=1, output_tokens=1),
     )
-    delta_event = RawMessageDeltaEvent(
+    delta_event = RawMessageDeltaEvent.model_construct(
         type="message_delta",
-        delta=Delta(stop_reason=stop_reason, stop_sequence=None),
+        delta=Delta.model_construct(stop_reason=stop_reason, stop_sequence=None),
         usage=MessageDeltaUsage(output_tokens=1),
     )
 
