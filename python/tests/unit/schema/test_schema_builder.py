@@ -91,6 +91,11 @@ class AliasedInput(BaseModel):
     code: int = Field(alias="wire_code", description="The code")
 
 
+class SharedAliasedInput(BaseModel):
+    first: int = Field(alias="wire_code")
+    second: int = Field(alias="wire_code")
+
+
 class AliasDisabledInput(BaseModel):
     model_config = ConfigDict(validate_by_alias=False, validate_by_name=True)
     code: int = Field(alias="wire_code", description="A code")
@@ -216,6 +221,21 @@ def test_pydantic_alias_keys(structured_output, entry):
     schema = getattr(KernelJsonSchemaBuilder, entry)(AliasedInput, structured_output=structured_output)
 
     assert schema["properties"] == {"wire_code": {"type": "integer", "description": "The code"}}
+    assert schema["required"] == ["wire_code"]
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+@pytest.mark.parametrize("entry", ["build", "build_model_schema"])
+def test_pydantic_alias_shared_required_names(structured_output, entry):
+    payload = {"wire_code": 7}
+    model = SharedAliasedInput.model_validate(payload)
+    assert model.first == model.second == 7
+
+    schema = getattr(KernelJsonSchemaBuilder, entry)(SharedAliasedInput, structured_output=structured_output)
+    Draft202012Validator.check_schema(schema)
+
+    assert Draft202012Validator(schema).is_valid(payload)
+    assert list(schema["properties"]) == ["wire_code"]
     assert schema["required"] == ["wire_code"]
 
 

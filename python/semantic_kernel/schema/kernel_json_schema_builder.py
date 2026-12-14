@@ -125,7 +125,7 @@ class KernelJsonSchemaBuilder:
 
         schema = {"type": "object", "properties": properties}
         if required:
-            schema["required"] = required
+            schema["required"] = list(dict.fromkeys(required))
         if structured_output:
             schema["additionalProperties"] = False  # type: ignore
         if description:
