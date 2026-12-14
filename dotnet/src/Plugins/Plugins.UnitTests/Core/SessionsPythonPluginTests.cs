@@ -394,6 +394,63 @@ public sealed class SessionsPythonPluginTests : IDisposable
         Assert.Null(this._messageHandlerStub.RequestUri);
     }
 
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("a/../b.txt")]
+    [InlineData("/etc/passwd")]
+    public async Task ItShouldRejectInvalidRemoteFileNamesOnDownloadAsync(string remoteFileName)
+    {
+        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plugin.DownloadFileAsync(remoteFileName));
+
+        Assert.Null(this._messageHandlerStub.RequestUri);
+    }
+
+    [Theory]
+    [InlineData("abc&api-version=1999-01-01")]
+    [InlineData("abc#fragment")]
+    public async Task ItShouldEscapeSessionIdInQueryStringAsync(string sessionId)
+    {
+        this._defaultSettings.SessionId = sessionId;
+        this._messageHandlerStub.ResponseToReturn = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent([1]),
+        };
+        var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+
+        await plugin.DownloadFileAsync("test.txt");
+
+        var requestUri = this._messageHandlerStub.RequestUri!;
+        Assert.Equal($"?identifier={Uri.EscapeDataString(sessionId)}&api-version=2024-10-02-preview", requestUri.Query);
+        Assert.Empty(requestUri.Fragment);
+    }
+
+    [SymbolicLinkFact]
+    public async Task ItShouldNotDiscloseLocalPathResolutionErrorsOnDownloadAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"SessionsPythonPluginTests_{Guid.NewGuid():N}");
+        var allowed = Directory.CreateDirectory(Path.Combine(directory, "allowed")).FullName;
+        var loop = Path.Combine(directory, "loop");
+        File.CreateSymbolicLink(loop, loop);
+        try
+        {
+            this._defaultSettings.AllowedDownloadDirectories = [allowed];
+            var plugin = new SessionsPythonPlugin(this._defaultSettings, this._httpClientFactory);
+            var loopPath = Path.Combine(loop, "file.txt");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => plugin.DownloadFileAsync("test.txt", loopPath));
+
+            Assert.Equal($"Access denied: '{loopPath}' is not within allowed download directories.", error.Message);
+            Assert.Null(this._messageHandlerStub.RequestUri);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Test the allowed domains for the endpoint.
     /// </summary>

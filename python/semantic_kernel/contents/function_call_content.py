@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypeVar
 from xml.etree.ElementTree import Element  # nosec
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 from typing_extensions import deprecated
 
 from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR
@@ -35,6 +35,8 @@ EMPTY_VALUES: Final[list[str | None]] = ["", "{}", None]
 def _order_independent(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return frozenset(make_hashable(_order_independent(item)) for item in value)
+    if isinstance(value, BaseModel):
+        return {name: _order_independent(getattr(value, name)) for name in type(value).model_fields}
     if isinstance(value, dict):
         return {key: _order_independent(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
@@ -216,6 +218,10 @@ class FunctionCallContent(KernelContent):
         element = Element(self.tag)
         if self.id:
             element.set("id", self.id)
+        if self.call_id:
+            element.set("call_id", self.call_id)
+        if self.index is not None:
+            element.set("index", str(self.index))
         if self.name:
             element.set("name", self.name)
         if self.arguments:
@@ -228,7 +234,14 @@ class FunctionCallContent(KernelContent):
         if element.tag != cls.tag:
             raise ContentInitializationError(f"Element tag is not {cls.tag}")  # pragma: no cover
 
-        return cls(name=element.get("name"), id=element.get("id"), arguments=element.text or "")
+        index = element.get("index")
+        return cls(
+            name=element.get("name"),
+            id=element.get("id"),
+            call_id=element.get("call_id"),
+            index=int(index) if index is not None else None,
+            arguments=element.text or "",
+        )
 
     def to_dict(self) -> dict[str, str | Any]:
         """Convert the instance to a dictionary."""

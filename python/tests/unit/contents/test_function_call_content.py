@@ -1,6 +1,9 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from xml.etree.ElementTree import XML, tostring  # nosec
+
 import pytest
+from pydantic import BaseModel
 
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.exceptions.content_exceptions import (
@@ -257,3 +260,47 @@ def test_hash_with_sets_in_different_order(build):
     assert hash(fc) == hash(same)
     assert same in {fc}
     assert {fc: 1}[same] == 1
+
+
+class _SetHolder(BaseModel):
+    values: set[int]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda m: {"model": m},
+        lambda m: {"outer": {"model": m}},
+        lambda m: {"outer": [m, {"inner": m}]},
+        lambda m: {"outer": ({"x": [m]},)},
+    ],
+)
+def test_hash_with_model_set_fields_in_different_order(build):
+    first, second = _colliding_sets()
+    assert list(first) != list(second)
+    fc = FunctionCallContent(id="test", name="Test-Function", arguments=build(_SetHolder(values=first)))
+    same = FunctionCallContent(id="test", name="Test-Function", arguments=build(_SetHolder(values=second)))
+    assert fc == same
+    assert hash(fc) == hash(same)
+    assert same in {fc}
+    assert {fc: 1}[same] == 1
+
+
+def test_element_round_trip_keeps_call_id_and_index():
+    fc = FunctionCallContent(id="id1", call_id="call1", index=0, name="p.f", arguments="{}")
+    restored = FunctionCallContent.from_element(XML(tostring(fc.to_element(), encoding="unicode")))
+    assert restored.id == "id1"
+    assert restored.call_id == "call1"
+    assert restored.index == 0
+    assert restored.name == "p.f"
+    assert restored.arguments == "{}"
+
+
+def test_element_round_trip_leaves_call_id_and_index_unset():
+    fc = FunctionCallContent(id="id1", name="p.f", arguments="{}")
+    element = fc.to_element()
+    assert element.get("call_id") is None
+    assert element.get("index") is None
+    restored = FunctionCallContent.from_element(element)
+    assert restored.call_id is None
+    assert restored.index is None
