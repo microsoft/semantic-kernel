@@ -1,7 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import inspect
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, get_overloads
 from unittest.mock import patch
 
 import pytest
@@ -238,3 +239,18 @@ def test_public_create_functions_search():
         function.description == "Perform a search for content related to the specified query and return string results"
     )
     assert len(function.parameters) == 3
+
+
+def test_create_search_function_overloads_accept_string_mapper():
+    overloads = get_overloads(TextSearch.create_search_function)
+    assert len(overloads) == 3
+    for overload in overloads:
+        assert "string_mapper" in inspect.signature(overload).parameters
+
+
+@pytest.mark.parametrize("output_type", ["TextSearchResult", "Any"])
+async def test_public_create_functions_search_string_mapper(output_type: str, kernel: Kernel):
+    test_search = TestSearch()
+    function = test_search.create_search_function(output_type=output_type, string_mapper=lambda _: "mapped")
+    results = await function.invoke(kernel, KernelArguments(query="query"))
+    assert results.value == ["mapped"]
