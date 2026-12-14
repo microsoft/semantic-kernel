@@ -77,7 +77,7 @@
     <ProjectReference Include="..\..\SemanticKernel.Core\SemanticKernel.Core.csproj" />
     <ProjectReference Include="..\Functions.Grpc\Functions.Grpc.csproj" />
     <ProjectReference Include="..\Functions.OpenApi.Extensions\Functions.OpenApi.Extensions.csproj" />
-    <ProjectReference Include="..\Functions.OpenApi\Functions.OpenApi.csproj" />
+    <ProjectReference Include="..\Functions.OpenApi\Functions.OpenApi.csproj" Aliases="global,OpenApi" />
     <ProjectReference Include="..\Functions.Yaml\Functions.Yaml.csproj" />
   </ItemGroup>
   <ItemGroup>
