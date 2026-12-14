@@ -96,9 +96,16 @@ class KernelJsonSchemaBuilder:
                 # excludes them from model fields and serialized instances,
                 # so they must not become (required) schema properties.
                 continue
+            schema_field_name = field_name
             field_description = None
             if hasattr(model, "model_fields") and field_name in model.model_fields:
                 field_info = model.model_fields[field_name]
+                field_alias = getattr(field_info, "validation_alias", None)
+                if field_alias is None:
+                    field_alias = getattr(field_info, "alias", None)
+                model_config = getattr(model, "model_config", {})
+                if isinstance(field_alias, str) and model_config.get("validate_by_alias") is not False:
+                    schema_field_name = field_alias
                 field_description = getattr(field_info, "description", None)
                 if field_description is None:
                     metadata = getattr(field_info, "metadata", None)
@@ -113,8 +120,8 @@ class KernelJsonSchemaBuilder:
                                 field_description = item["description"]
                                 break
             if not cls._is_optional(field_type):
-                required.append(field_name)
-            properties[field_name] = cls.build(field_type, field_description, structured_output)
+                required.append(schema_field_name)
+            properties[schema_field_name] = cls.build(field_type, field_description, structured_output)
 
         schema = {"type": "object", "properties": properties}
         if required:
