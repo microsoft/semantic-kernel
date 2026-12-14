@@ -151,13 +151,13 @@ public partial class FormMain : Form
     /// <returns>Returns image binary array.</returns>
     private static ReadOnlyMemory<byte> ConvertImageToReadOnlyMemory(PictureBox pictureBox)
     {
-        var image = pictureBox.Image!;
+        var image = pictureBox.Image;
         var fileName = pictureBox.Tag!.ToString()!;
 
         using var memoryStream = new MemoryStream();
 
         // Save the image to the MemoryStream, using PNG format for example
-        image.Save(memoryStream, GetImageFormat(fileName));
+        image!.Save(memoryStream, GetImageFormat(fileName));
 
         // Optionally, reset the position of the MemoryStream to the beginning
         memoryStream.Position = 0;

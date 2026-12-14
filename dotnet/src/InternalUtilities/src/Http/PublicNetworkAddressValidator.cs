@@ -23,9 +23,9 @@ internal static class PublicNetworkAddressValidator
     /// <returns>The validated DNS addresses, or an empty array when the URL contains a literal IP address.</returns>
     public static async Task<IPAddress[]> ValidateAsync(
         Uri url,
-        CancellationToken cancellationToken = default,
         Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null,
-        string configurationHint = "")
+        string configurationHint = "",
+        CancellationToken cancellationToken = default)
     {
         var host = url.DnsSafeHost;
 

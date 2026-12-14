@@ -194,7 +194,7 @@ public class OllamaPromptExecutionSettingsTests
     public void ThinkPropertyRoundTripsViaSerialization(bool thinkValue)
     {
         // Arrange
-        string jsonSettings = $$"""{ "think": {{thinkValue.ToString().ToLowerInvariant()}} }""";
+        string jsonSettings = $$"""{ "think": {{(thinkValue ? "true" : "false")}} }""";
 
         // Act
         var executionSettings = JsonSerializer.Deserialize<OllamaPromptExecutionSettings>(jsonSettings);

@@ -212,7 +212,7 @@ internal static class HttpClientProvider
                     var stream = await completedAttempt.ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     winningStream = stream;
-                    return stream;
+                    break;
                 }
                 catch (SocketException) when (attempts.Count > 1 || nextAddress < addresses.Length)
                 {
@@ -222,19 +222,25 @@ internal static class HttpClientProvider
                 }
             }
         }
-        finally
+        catch
         {
             raceCancellationSource.Cancel();
-            try
-            {
-                await DisposeLosingConnectionsAsync(attempts, winningStream).ConfigureAwait(false);
-            }
-            catch
-            {
-                winningStream?.Dispose();
-                throw;
-            }
+            await DisposeLosingConnectionsAsync(attempts, winningStream: null).ConfigureAwait(false);
+            throw;
         }
+
+        raceCancellationSource.Cancel();
+        try
+        {
+            await DisposeLosingConnectionsAsync(attempts, winningStream).ConfigureAwait(false);
+        }
+        catch
+        {
+            winningStream.Dispose();
+            throw;
+        }
+
+        return winningStream;
     }
 
     /// <summary>

@@ -4,7 +4,7 @@
     <!-- THIS PROPERTY GROUP MUST COME FIRST -->
     <AssemblyName>Microsoft.SemanticKernel.Agents.OpenAI</AssemblyName>
     <RootNamespace>Microsoft.SemanticKernel.Agents.OpenAI</RootNamespace>
-    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;netstandard2.0</TargetFrameworks>
     <NoWarn>$(NoWarn);SKEXP0110;SKEXP0001;OPENAI001;NU5104</NoWarn>
     <EnablePackageValidation>false</EnablePackageValidation>
     <VersionSuffix>preview</VersionSuffix>
@@ -15,7 +15,7 @@
   <PropertyGroup>
     <!-- NuGet Package Settings -->
     <Title>Semantic Kernel Agents - OpenAI</Title>
-    <Description>Defines a concrete Agent based on the OpenAI Assistant API.</Description>
+    <Description>Defines a concrete Agent based on the OpenAI Responses API.</Description>
   </PropertyGroup>
 
   <ItemGroup>

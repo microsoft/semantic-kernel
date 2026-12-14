@@ -56,11 +56,11 @@ jobs:
       matrix:
         include:
           - {
-              dotnet: "10.0",
+              dotnet: "11.0",
               os: "ubuntu-latest",
               configuration: Release,
             }
-          - { dotnet: "10.0", os: "windows-latest", configuration: Debug }
+          - { dotnet: "11.0", os: "windows-latest", configuration: Debug }
           - { dotnet: "10.0", os: "windows-latest", configuration: Release }
 
     runs-on: ${{ matrix.os }}
@@ -111,7 +111,7 @@ jobs:
       - name: Run Unit Tests
         shell: bash
         run: |
-          export UT_PROJECTS=$(find ./dotnet -type f -name "*.UnitTests.csproj" | grep -v -E "(Experimental.Orchestration.Flow.UnitTests.csproj|Experimental.Assistants.UnitTests.csproj)" | grep -v "test/VectorData/" | tr '\n' ' ')
+          export UT_PROJECTS=$(find ./dotnet -type f -name "*.UnitTests.csproj" | grep -v -E "(Experimental.Orchestration.Flow.UnitTests.csproj)" | grep -v "test/VectorData/" | tr '\n' ' ')
           for project in $UT_PROJECTS; do
             dotnet test -c ${{ matrix.configuration }} $project --no-build -v Normal --logger trx --collect:"XPlat Code Coverage" --results-directory:"TestResults/Coverage/" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByAttribute=GeneratedCodeAttribute,CompilerGeneratedAttribute,ExcludeFromCodeCoverageAttribute
           done
@@ -169,7 +169,7 @@ jobs:
         run: |
           export INTEGRATION_TEST_PROJECTS=$(find ./dotnet -type f -name "*IntegrationTests.csproj" | grep -v "Experimental.Orchestration.Flow.IntegrationTests.csproj" | grep -v "VectorDataIntegrationTests.csproj" | tr '\n' ' ')
           for project in $INTEGRATION_TEST_PROJECTS; do
-            dotnet test -f net10.0 -c Release $project -v Normal --logger trx
+            dotnet test -f net11.0 -c Release $project -v Normal --logger trx
           done
         env:
           # Azure OpenAI Deployments
