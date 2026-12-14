@@ -16,6 +16,7 @@ using Moq.Protected;
 using Xunit;
 
 #pragma warning disable CA2000 // TcpListener is stopped in the finally block.
+#pragma warning disable CA2025 // Loopback server tasks are bounded to each test method and cleaned up in finally.
 
 namespace SemanticKernel.Plugins.UnitTests.Core;
 

@@ -314,7 +314,7 @@ public class FunctionCalling(ITestOutputHelper output) : BaseTest(output)
 
             // Build the function calls from the streaming content and quit the chat loop if no function calls are found
             var functionCalls = fccBuilder.Build();
-            if (!functionCalls.Any())
+            if (functionCalls.Count == 0)
             {
                 break;
             }

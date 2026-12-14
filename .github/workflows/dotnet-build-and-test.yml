@@ -56,12 +56,12 @@ jobs:
       matrix:
         include:
           - {
-              dotnet: "10.0",
+              dotnet: "11.0",
               os: "ubuntu-latest",
               configuration: Release,
             }
-          - { dotnet: "10.0", os: "windows-latest", configuration: Debug }
-          - { dotnet: "9.0", os: "windows-latest", configuration: Release }
+          - { dotnet: "11.0", os: "windows-latest", configuration: Debug }
+          - { dotnet: "10.0", os: "windows-latest", configuration: Release }
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -169,7 +169,7 @@ jobs:
         run: |
           export INTEGRATION_TEST_PROJECTS=$(find ./dotnet -type f -name "*IntegrationTests.csproj" | grep -v "Experimental.Orchestration.Flow.IntegrationTests.csproj" | grep -v "VectorDataIntegrationTests.csproj" | tr '\n' ' ')
           for project in $INTEGRATION_TEST_PROJECTS; do
-            dotnet test -f net10.0 -c Release $project -v Normal --logger trx
+            dotnet test -f net11.0 -c Release $project -v Normal --logger trx
           done
         env:
           # Azure OpenAI Deployments

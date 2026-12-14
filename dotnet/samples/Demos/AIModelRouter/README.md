@@ -12,7 +12,7 @@ This sample demonstrates how to implement an AI Model Router using Semantic Kern
 
 ## Prerequisites
 
-- [.NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
+- [.NET 11](https://dotnet.microsoft.com/download/dotnet/11.0).
 
 ## Configuring the sample
 
