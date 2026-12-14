@@ -333,7 +333,7 @@ You will be prompted for any required environment variables if they are not alre
 
 Before you begin, ensure you have the following:
 
-- [.NET 10.0 SDK or later](https://dotnet.microsoft.com/download)
+- [.NET 11.0 SDK or later](https://dotnet.microsoft.com/download)
 - For Azure AI Foundry samples: Foundry project endpoint and model deployment configured
 - For OpenAI samples: OpenAI API key
 

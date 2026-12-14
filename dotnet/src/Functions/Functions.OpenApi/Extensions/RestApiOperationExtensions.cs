@@ -1,7 +1,6 @@
 ﻿// Copyright (c) Microsoft. All rights reserved.
 
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Microsoft.SemanticKernel.Plugins.OpenApi;
@@ -218,7 +217,7 @@ internal static partial class RestApiOperationExtensions
         {
             var parameterName = GetPropertyName(property, rootPropertyName, enableNamespacing);
 
-            if (!property.Properties.Any())
+            if (property.Properties.Count == 0)
             {
                 // Assign an argument name (sanitized form of the property name) so that the parameter value look-up / resolution functionality in the RestApiOperationRunner
                 // class can find the value for the parameter by the argument name in the arguments dictionary. If the argument name is not assigned here, the resolution mechanism
