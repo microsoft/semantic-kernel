@@ -161,17 +161,27 @@ internal static class HttpClientProvider
             return await ConnectSocketAsync(destination, cancellationToken).ConfigureAwait(false);
         }
 
-        return await ConnectToValidatedAddressesAsync(validatedAddresses, destination.Port, cancellationToken).ConfigureAwait(false);
+        return await ConnectToValidatedAddressesAsync(
+            validatedAddresses,
+            destination.Port,
+            ConnectSocketAsync,
+            static token => Task.Delay(s_connectionAttemptDelay, token),
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Staggers connections to vetted addresses and disposes losing connections before returning the first success.
     /// </summary>
-    private static async ValueTask<Stream> ConnectToValidatedAddressesAsync(IPAddress[] addresses, int port, CancellationToken cancellationToken)
+    internal static async ValueTask<Stream> ConnectToValidatedAddressesAsync(
+        IPAddress[] addresses,
+        int port,
+        Func<IPEndPoint, CancellationToken, ValueTask<Stream>> connectAsync,
+        Func<CancellationToken, Task> waitBeforeFallbackAsync,
+        CancellationToken cancellationToken)
     {
         if (addresses.Length == 1)
         {
-            return await ConnectSocketAsync(new IPEndPoint(addresses[0], port), cancellationToken).ConfigureAwait(false);
+            return await connectAsync(new IPEndPoint(addresses[0], port), cancellationToken).ConfigureAwait(false);
         }
 
         // A winner can cancel the losers without cancelling the caller; caller cancellation still stops the race.
@@ -190,8 +200,8 @@ internal static class HttpClientProvider
                 // Start another route after a short delay, or immediately after all current routes fail.
                 if (nextAddress < addresses.Length && (attempts.Count == 0 || nextAttemptDelay.IsCompleted))
                 {
-                    attempts.Add(ConnectSocketAsync(new IPEndPoint(addresses[nextAddress++], port), raceCancellationSource.Token).AsTask());
-                    nextAttemptDelay = Task.Delay(s_connectionAttemptDelay, raceCancellationSource.Token);
+                    attempts.Add(connectAsync(new IPEndPoint(addresses[nextAddress++], port), raceCancellationSource.Token).AsTask());
+                    nextAttemptDelay = waitBeforeFallbackAsync(raceCancellationSource.Token);
                 }
 
                 IEnumerable<Task> candidates = attempts;
