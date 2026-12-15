@@ -1022,3 +1022,181 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+@patch("semantic_kernel.connectors.mcp.stdio_client")
+@patch("semantic_kernel.connectors.mcp.ClientSession")
+async def test_close_during_handshake_terminates_transport(mock_session, mock_client):
+    """close() before the handshake completes must not deadlock and must close the transport."""
+    transport = MagicMock()
+    transport.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock()))
+    transport.__aexit__ = AsyncMock(return_value=False)
+    mock_client.return_value = transport
+
+    session_context = MagicMock()
+    session = MagicMock()
+    session._request_id = 0
+
+    async def slow_initialize(*args, **kwargs):
+        await asyncio.sleep(0.2)
+
+    session.initialize = AsyncMock(side_effect=slow_initialize)
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    session_context.__aexit__ = AsyncMock(return_value=False)
+    mock_session.return_value = session_context
+
+    plugin = MCPStdioPlugin(name="test", command="echo", load_tools=False, load_prompts=False)
+    connect_task = asyncio.create_task(plugin.connect())
+
+    # close() while session.initialize() is still in flight
+    await asyncio.sleep(0.05)
+    assert plugin._stop_event is not None
+    await asyncio.wait_for(plugin.close(), timeout=2)
+
+    transport.__aexit__.assert_awaited_once()
+    session_context.__aexit__.assert_awaited_once()
+    await asyncio.wait_for(connect_task, timeout=2)
+
+
+@patch("semantic_kernel.connectors.mcp.stdio_client")
+@patch("semantic_kernel.connectors.mcp.ClientSession")
+async def test_close_after_connect_releases_exit_stack(mock_session, mock_client):
+    """A close() after a completed connect still tears the transport down exactly once."""
+    transport = MagicMock()
+    transport.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock()))
+    transport.__aexit__ = AsyncMock(return_value=False)
+    mock_client.return_value = transport
+
+    session_context = MagicMock()
+    session = MagicMock()
+    session._request_id = 0
+    session.initialize = AsyncMock()
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    session_context.__aexit__ = AsyncMock(return_value=False)
+    mock_session.return_value = session_context
+
+    plugin = MCPStdioPlugin(name="test", command="echo", load_tools=False, load_prompts=False)
+    await asyncio.wait_for(plugin.connect(), timeout=2)
+    await asyncio.wait_for(plugin.close(), timeout=2)
+
+    transport.__aexit__.assert_awaited_once()
+    session_context.__aexit__.assert_awaited_once()
+    assert plugin._stop_event is None
+
+
+@patch("semantic_kernel.connectors.mcp.stdio_client")
+@patch("semantic_kernel.connectors.mcp.ClientSession")
+async def test_connect_cancellation_during_handshake_closes_transport_in_owner_task(mock_session, mock_client):
+    """Cancelling connect() during handshake tears down _exit_stack in the owner task."""
+    enter_task = None
+    exit_tasks: list[asyncio.Task | None] = []
+
+    transport = MagicMock()
+
+    async def enter_transport(*args, **kwargs):
+        nonlocal enter_task
+        enter_task = asyncio.current_task()
+        return (MagicMock(), MagicMock())
+
+    async def exit_transport(*args, **kwargs):
+        exit_tasks.append(asyncio.current_task())
+        return False
+
+    transport.__aenter__ = AsyncMock(side_effect=enter_transport)
+    transport.__aexit__ = AsyncMock(side_effect=exit_transport)
+    mock_client.return_value = transport
+
+    session_context = MagicMock()
+    session = MagicMock()
+    session._request_id = 0
+
+    async def hanging_initialize(*args, **kwargs):
+        await asyncio.sleep(10)
+
+    async def exit_session(*args, **kwargs):
+        exit_tasks.append(asyncio.current_task())
+        return False
+
+    session.initialize = AsyncMock(side_effect=hanging_initialize)
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    session_context.__aexit__ = AsyncMock(side_effect=exit_session)
+    mock_session.return_value = session_context
+
+    plugin = MCPStdioPlugin(name="test", command="echo", load_tools=False, load_prompts=False)
+    connect_task = asyncio.create_task(plugin.connect())
+
+    await asyncio.sleep(0.05)
+    assert enter_task is not None
+    connect_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(connect_task, timeout=2)
+
+    transport.__aexit__.assert_awaited_once()
+    session_context.__aexit__.assert_awaited_once()
+    assert exit_tasks == [enter_task, enter_task]
+    assert plugin._current_task is None
+    assert plugin.session is None
+    assert plugin._stop_event is None
+
+
+@patch("semantic_kernel.connectors.mcp.stdio_client")
+@patch("semantic_kernel.connectors.mcp.ClientSession")
+async def test_close_cancellation_during_handshake_closes_transport_in_owner_task(mock_session, mock_client):
+    """Cancelling close() during handshake delegates cleanup back to _inner_connect's task."""
+    enter_task = None
+    exit_tasks: list[asyncio.Task | None] = []
+
+    transport = MagicMock()
+
+    async def enter_transport(*args, **kwargs):
+        nonlocal enter_task
+        enter_task = asyncio.current_task()
+        return (MagicMock(), MagicMock())
+
+    async def exit_transport(*args, **kwargs):
+        exit_tasks.append(asyncio.current_task())
+        return False
+
+    transport.__aenter__ = AsyncMock(side_effect=enter_transport)
+    transport.__aexit__ = AsyncMock(side_effect=exit_transport)
+    mock_client.return_value = transport
+
+    session_context = MagicMock()
+    session = MagicMock()
+    session._request_id = 0
+
+    async def hanging_initialize(*args, **kwargs):
+        await asyncio.sleep(10)
+
+    async def exit_session(*args, **kwargs):
+        exit_tasks.append(asyncio.current_task())
+        return False
+
+    session.initialize = AsyncMock(side_effect=hanging_initialize)
+    session_context.__aenter__ = AsyncMock(return_value=session)
+    session_context.__aexit__ = AsyncMock(side_effect=exit_session)
+    mock_session.return_value = session_context
+
+    plugin = MCPStdioPlugin(name="test", command="echo", load_tools=False, load_prompts=False)
+    connect_task = asyncio.create_task(plugin.connect())
+    await asyncio.sleep(0.05)
+    assert enter_task is not None
+
+    close_task = asyncio.create_task(plugin.close())
+    await asyncio.sleep(0.05)
+    close_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(close_task, timeout=2)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(connect_task, timeout=2)
+
+    transport.__aexit__.assert_awaited_once()
+    session_context.__aexit__.assert_awaited_once()
+    assert exit_tasks == [enter_task, enter_task]
+    assert exit_tasks[0] is not close_task
+    assert plugin._current_task is None
+    assert plugin.session is None
+    assert plugin._stop_event is None

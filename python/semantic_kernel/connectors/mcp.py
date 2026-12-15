@@ -291,11 +291,18 @@ class MCPPluginBase:
     async def connect(self) -> None:
         """Connect to the MCP server."""
         ready_event = asyncio.Event()
+        # Create the stop event before starting the task so that a close() during the
+        # handshake signals it instead of losing the request.
+        self._stop_event = asyncio.Event()
         try:
-            self._current_task = asyncio.create_task(self._inner_connect(ready_event))
+            self._current_task = asyncio.create_task(self._inner_connect(ready_event, self._stop_event))
             await ready_event.wait()
             if self._current_task.done():
                 await self._current_task
+        except asyncio.CancelledError:
+            ready_event.clear()
+            await self._close_current_task()
+            raise
         except Exception as ex:
             ready_event.clear()
             with suppress(Exception):
@@ -303,6 +310,22 @@ class MCPPluginBase:
             if isinstance(ex, KernelPluginInvalidConfigurationError):
                 raise
             raise FunctionExecutionException("Failed to enter context manager.") from ex
+
+    async def _close_current_task(self) -> None:
+        """Stop and cancel the owner task so it closes the exit stack in its own task context."""
+        try:
+            if self._stop_event:
+                self._stop_event.set()
+            task = self._current_task
+            if task is not None and not task.done():
+                task.cancel()
+            if task is not None:
+                with suppress(BaseException):
+                    await task
+        finally:
+            self._current_task = None
+            self.session = None
+            self._stop_event = None
 
     async def close(self) -> None:
         """Disconnect from the MCP server."""
@@ -314,11 +337,16 @@ class MCPPluginBase:
             if self._current_task:
                 # After the signal, wait for the task to close the exit stack.
                 await self._current_task
+        except asyncio.CancelledError:
+            # Delegate teardown back to the owner task so AnyIO cancel scopes close in the same task.
+            await self._close_current_task()
+            raise
         finally:
             self._current_task = None
             self.session = None
+            self._stop_event = None
 
-    async def _inner_connect(self, ready_event: asyncio.Event) -> None:
+    async def _inner_connect(self, ready_event: asyncio.Event, stop_event: asyncio.Event) -> None:
         try:
             if not self.session:
                 try:
@@ -372,24 +400,17 @@ class MCPPluginBase:
                     )
                 except Exception:
                     logger.warning("Failed to set log level to %s", logger.level)
-        except Exception:
+            # Setting up is complete, will now signal the main loop that we are ready
+            ready_event.set()
+            # Wait for the stop event created by connect() to signal the exit stack to close.
+            await stop_event.wait()
+        finally:
             try:
                 await self._exit_stack.aclose()
             except Exception:
-                logger.exception("Error closing exit stack after failed connect")
+                logger.exception("Error closing exit stack")
             finally:
                 ready_event.set()
-            raise
-        # Setting up is complete, will now signal the main loop that we are ready
-        ready_event.set()
-        # Create a stop event to signal the exit stack to close
-        self._stop_event = asyncio.Event()
-        await self._stop_event.wait()
-        try:
-            await self._exit_stack.aclose()
-        except Exception as e:
-            logger.exception("Error during exit stack close", exc_info=e)
-            pass
 
     async def sampling_callback(
         self, context: RequestContext[ClientSession, Any], params: types.CreateMessageRequestParams
