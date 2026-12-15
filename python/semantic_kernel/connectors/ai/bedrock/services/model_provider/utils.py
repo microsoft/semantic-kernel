@@ -151,6 +151,7 @@ def _format_tool_message(message: ChatMessageContent) -> dict[str, Any]:
 
 MESSAGE_CONVERTERS: dict[AuthorRole, Callable[[ChatMessageContent], dict[str, Any]]] = {
     AuthorRole.SYSTEM: _format_system_message,
+    AuthorRole.DEVELOPER: _format_system_message,
     AuthorRole.USER: _format_user_message,
     AuthorRole.ASSISTANT: _format_assistant_message,
     AuthorRole.TOOL: _format_tool_message,

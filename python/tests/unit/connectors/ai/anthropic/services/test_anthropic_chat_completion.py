@@ -335,6 +335,28 @@ async def test_with_different_execution_settings_stream(
     assert mock_anthropic_client_completion_stream.messages.stream.call_args.kwargs["temperature"] == 0.2
 
 
+async def test_prepare_chat_history_for_request_with_developer_message(
+    mock_anthropic_client_completion_stream: MagicMock,
+):
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Always answer in French.")
+    chat_history.add_user_message("User message")
+
+    chat_completion_base = AnthropicChatCompletion(
+        ai_model_id="test_model_id",
+        service_id="test",
+        api_key="",
+        async_client=mock_anthropic_client_completion_stream,
+    )
+
+    remaining_messages, system_message_content = chat_completion_base._prepare_chat_history_for_request(
+        chat_history, role_key="role", content_key="content"
+    )
+
+    assert system_message_content == "Always answer in French."
+    assert remaining_messages == [{"role": AuthorRole.USER, "content": "User message"}]
+
+
 async def test_prepare_chat_history_for_request_with_system_message(mock_anthropic_client_completion_stream: MagicMock):
     chat_history = ChatHistory()
     chat_history.add_system_message("System message")
