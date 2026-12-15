@@ -1271,3 +1271,151 @@ async def test_scmc_every_choice_and_usage_chunk_use_settings_model_id(
 
     assert [len(batch) for batch in batches] == [2, 2]
     assert all(content.ai_model_id == "override-model" for batch in batches for content in batch)
+
+
+def test_reasoning_content_preserved_with_tool_calls(openai_unit_test_env):
+    """Regression test for #14970: reasoning_content on tool-call responses is preserved in ChatHistory requests."""
+    from openai.types.chat.chat_completion_message_tool_call import ChatCompletionMessageToolCall, Function
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
+    from semantic_kernel.contents.reasoning_content import ReasoningContent
+
+    message = ChatCompletionMessage(
+        role="assistant",
+        content=None,
+        tool_calls=[
+            ChatCompletionMessageToolCall(
+                id="call_1",
+                type="function",
+                function=Function(name="get_weather", arguments='{"city":"Paris"}'),
+            )
+        ],
+        reasoning_content="Need to check the weather in Paris.",
+    )
+    response = ChatCompletion(
+        id="resp_1",
+        choices=[Choice(index=0, message=message, finish_reason="tool_calls")],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion",
+    )
+
+    service = OpenAIChatCompletion()
+    chat_msg = service._create_chat_message_content(response, response.choices[0], {})
+
+    assert chat_msg.content == ""
+    assert any(isinstance(item, ReasoningContent) and item.text == "Need to check the weather in Paris." for item in chat_msg.items)
+
+    history = ChatHistory()
+    history.add_user_message("Weather in Paris?")
+    history.add_message(chat_msg)
+
+    prepared = service._prepare_chat_history_for_request(history)
+    assistant_payload = prepared[1]
+    assert assistant_payload["role"] == "assistant"
+    assert assistant_payload["reasoning_content"] == "Need to check the weather in Paris."
+    assert len(assistant_payload["tool_calls"]) == 1
+
+
+def test_reasoning_content_preserved_on_direct_answer(openai_unit_test_env):
+    """Regression test for #14970: reasoning_content on direct text responses is replayed without breaking content."""
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
+    from semantic_kernel.contents.reasoning_content import ReasoningContent
+
+    message = ChatCompletionMessage(
+        role="assistant",
+        content="42",
+        reasoning_content="Computing the answer.",
+    )
+    response = ChatCompletion(
+        id="resp_2",
+        choices=[Choice(index=0, message=message, finish_reason="stop")],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion",
+    )
+
+    service = OpenAIChatCompletion()
+    chat_msg = service._create_chat_message_content(response, response.choices[0], {})
+
+    assert chat_msg.content == "42"
+    assert any(isinstance(item, ReasoningContent) and item.text == "Computing the answer." for item in chat_msg.items)
+
+    history = ChatHistory()
+    history.add_user_message("What is the answer?")
+    history.add_message(chat_msg)
+
+    prepared = service._prepare_chat_history_for_request(history)
+    assert prepared[1] == {
+        "role": "assistant",
+        "content": "42",
+        "reasoning_content": "Computing the answer.",
+    }
+
+
+def test_streaming_reasoning_content_preserved(openai_unit_test_env):
+    """Regression test for #14970: streaming delta.reasoning_content is captured and replayed."""
+    from semantic_kernel.contents.streaming_reasoning_content import StreamingReasoningContent
+
+    service = OpenAIChatCompletion()
+    chunk1 = ChatCompletionChunk(
+        id="c1",
+        choices=[ChunkChoice(index=0, delta=ChunkChoiceDelta(role="assistant", reasoning_content="Step 1. "), finish_reason=None)],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion.chunk",
+    )
+    chunk2 = ChatCompletionChunk(
+        id="c2",
+        choices=[ChunkChoice(index=0, delta=ChunkChoiceDelta(reasoning_content="Step 2.", content="Done."), finish_reason="stop")],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion.chunk",
+    )
+
+    s1 = service._create_streaming_chat_message_content(chunk1, chunk1.choices[0], {}, 0)
+    s2 = service._create_streaming_chat_message_content(chunk2, chunk2.choices[0], {}, 0)
+    combined = s1 + s2
+
+    assert combined.content == "Done."
+    assert any(isinstance(item, StreamingReasoningContent) and item.text == "Step 1. Step 2." for item in combined.items)
+
+    history = ChatHistory()
+    history.add_message(combined)
+    prepared = service._prepare_chat_history_for_request(history)
+    assert prepared[0] == {
+        "role": "assistant",
+        "content": "Done.",
+        "reasoning_content": "Step 1. Step 2.",
+    }
+
+
+def test_reasoning_content_empty_string_and_none_text_preserved(openai_unit_test_env):
+    """Regression test for #14970: empty reasoning_content='' and ReasoningContent(text=None) are handled safely."""
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
+    from semantic_kernel.contents.reasoning_content import ReasoningContent
+
+    message = ChatCompletionMessage(role="assistant", content="ok", reasoning_content="")
+    response = ChatCompletion(
+        id="resp_empty",
+        choices=[Choice(index=0, message=message, finish_reason="stop")],
+        created=0,
+        model="deepseek-reasoner",
+        object="chat.completion",
+    )
+
+    service = OpenAIChatCompletion()
+    chat_msg = service._create_chat_message_content(response, response.choices[0], {})
+    assert any(isinstance(item, ReasoningContent) and item.text == "" for item in chat_msg.items)
+
+    history = ChatHistory()
+    history.add_message(chat_msg)
+    history.add_message(
+        ChatMessageContent(
+            role="assistant",
+            items=[ReasoningContent(text=None), TextContent(text="next")],
+        )
+    )
+
+    prepared = service._prepare_chat_history_for_request(history)
+    assert prepared[0] == {"role": "assistant", "content": "ok", "reasoning_content": ""}
+    assert prepared[1] == {"role": "assistant", "content": "next", "reasoning_content": ""}
