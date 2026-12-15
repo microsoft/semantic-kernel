@@ -3,6 +3,7 @@
 from xml.etree.ElementTree import XML, tostring  # nosec
 
 import pytest
+from pydantic import BaseModel
 
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.exceptions.content_exceptions import (
@@ -212,6 +213,77 @@ def test_fc_dump_json(function_call: FunctionCallContent):
         dumped
         == """{"metadata":{},"content_type":"function_call","id":"test","name":"Test-Function","function_name":"Function","plugin_name":"Test","arguments":"{\\"input\\": \\"world\\"}"}"""  # noqa: E501
     )
+
+
+def test_hash_with_nested_dict_arguments():
+    fc = FunctionCallContent(
+        id="test",
+        name="Test-Function",
+        arguments={"cities": ["Paris", "Rome"], "options": {"units": "metric"}},
+    )
+    same = FunctionCallContent(
+        id="test",
+        name="Test-Function",
+        arguments={"options": {"units": "metric"}, "cities": ["Paris", "Rome"]},
+    )
+    other = FunctionCallContent(id="test", name="Test-Function", arguments={"cities": ["Oslo"]})
+    assert hash(fc) == hash(same)
+    assert hash(fc) != hash(other)
+    assert len({fc, same, other}) == 2
+
+
+def _colliding_sets():
+    first = set()
+    second = set()
+    for value in (0, 8, 16, 24):
+        first.add(value)
+    for value in (24, 16, 8, 0):
+        second.add(value)
+    return first, second
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda s: {"values": s},
+        lambda s: {"outer": {"values": s}},
+        lambda s: {"outer": [s, {"inner": s}]},
+        lambda s: {"outer": ({"x": [s]},)},
+    ],
+)
+def test_hash_with_sets_in_different_order(build):
+    first, second = _colliding_sets()
+    assert list(first) != list(second)
+    fc = FunctionCallContent(id="test", name="Test-Function", arguments=build(first))
+    same = FunctionCallContent(id="test", name="Test-Function", arguments=build(second))
+    assert fc == same
+    assert hash(fc) == hash(same)
+    assert same in {fc}
+    assert {fc: 1}[same] == 1
+
+
+class _SetHolder(BaseModel):
+    values: set[int]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda m: {"model": m},
+        lambda m: {"outer": {"model": m}},
+        lambda m: {"outer": [m, {"inner": m}]},
+        lambda m: {"outer": ({"x": [m]},)},
+    ],
+)
+def test_hash_with_model_set_fields_in_different_order(build):
+    first, second = _colliding_sets()
+    assert list(first) != list(second)
+    fc = FunctionCallContent(id="test", name="Test-Function", arguments=build(_SetHolder(values=first)))
+    same = FunctionCallContent(id="test", name="Test-Function", arguments=build(_SetHolder(values=second)))
+    assert fc == same
+    assert hash(fc) == hash(same)
+    assert same in {fc}
+    assert {fc: 1}[same] == 1
 
 
 def test_element_round_trip_keeps_call_id_and_index():
