@@ -33,7 +33,7 @@ Additionally, we do enforce [authentication to the DirectLine API](https://learn
 
 Once you're done with the above steps, you can use the following code to interact with the Copilot Studio Agent:
 
-1. Copy the `.env.sample` file to `.env` and set the `BOT_SECRET` environment variable to the secret value
+1. From `python/samples/demos/copilot_studio_agent`, copy the `.env.sample` file to `.env` and set the `BOT_SECRET` environment variable to the secret value. The sample `BOT_ENDPOINT` is for Europe, so if your agent is in another region, change the host to the matching [Direct Line base URI](https://learn.microsoft.com/en-us/azure/bot-service/rest-api/bot-framework-rest-direct-line-3-0-api-reference#base-uri)
 2. Run the following code:
 
 ```bash
@@ -44,7 +44,7 @@ source .venv/bin/activate
 # On Windows
 .venv\Scripts\Activate.ps1
 
-pip install -r requirements.txt
+pip install -r src/requirements.txt
 
-chainlit run --port 8081 .\chat.py
+chainlit run --port 8081 src/chat.py
 ```
