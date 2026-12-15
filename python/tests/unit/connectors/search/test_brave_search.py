@@ -8,6 +8,7 @@ import pytest
 from semantic_kernel.connectors.brave import BraveSearch, BraveSearchResponse, BraveWebPage, BraveWebPages
 from semantic_kernel.data.text_search import KernelSearchResults, SearchOptions, TextSearchResult
 from semantic_kernel.exceptions import ServiceInitializationError, ServiceInvalidRequestError
+from semantic_kernel.utils.telemetry.user_agent import SEMANTIC_KERNEL_USER_AGENT
 
 
 @pytest.fixture
@@ -245,6 +246,21 @@ async def test_search_no_filter(brave_search, async_client_mock, mock_brave_sear
 
     # TODO check: shouldn't this output be "test query" instead of "test query+"?
     assert params["q"] == "test query"
+
+
+async def test_search_sends_user_agent_header(brave_search):
+    """Test that the request carries the standard User-Agent header."""
+    response = httpx.Response(
+        status_code=200, text='{"web": {"results": []}}', request=httpx.Request("GET", "https://example.com")
+    )
+    get_mock = AsyncMock(return_value=response)
+
+    with patch("httpx.AsyncClient.get", new=get_mock):
+        await brave_search.search("test query")
+
+    headers = get_mock.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == SEMANTIC_KERNEL_USER_AGENT
+    assert "user_agent" not in headers
 
 
 async def test_search_filter_values_are_encoded_once(brave_search, async_client_mock, mock_brave_search_response):
