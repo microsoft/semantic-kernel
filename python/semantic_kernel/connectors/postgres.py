@@ -713,7 +713,13 @@ class PostgresCollection(
 
     @override
     async def ensure_collection_deleted(self, **kwargs: Any) -> None:
-        """Delete the collection."""
+        """Delete the collection.
+
+        Deleting a collection whose table does not exist is a no-op. The
+        configured schema (``db_schema``) must already exist, however: this
+        connector never creates schemas, so a non-existent schema still
+        raises an error from Postgres.
+        """
         if self.connection_pool is None:
             raise VectorStoreOperationException(
                 "Connection pool is not available, use the collection as a context manager."
