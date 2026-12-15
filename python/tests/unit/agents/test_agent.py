@@ -187,6 +187,18 @@ def test_merge_arguments_both_not_none():
     assert merged["param2"] == "override_param", "Should include param from override"
 
 
+def test_merge_arguments_does_not_change_agent_settings():
+    agent = MockAgent()
+    agent.arguments = KernelArguments(settings={"common": "base"}, param1="baseVal")
+    override = KernelArguments(settings={"common": "override", "extra": "val"}, param1="overrideVal")
+
+    merged = agent._merge_arguments(override)
+
+    assert merged.execution_settings == {"common": "override", "extra": "val"}
+    assert agent.arguments.execution_settings == {"common": "base"}, "Override must not leak into the agent"
+    assert agent._merge_arguments(None).execution_settings == {"common": "base"}
+
+
 # region Declarative Spec tests
 
 
