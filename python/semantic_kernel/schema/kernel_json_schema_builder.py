@@ -17,6 +17,7 @@ TYPE_MAPPING = {
     list: "array",
     dict: "object",
     set: "array",
+    frozenset: "array",
     tuple: "array",
     type(None): "null",
     "int": "integer",
@@ -26,6 +27,7 @@ TYPE_MAPPING = {
     "list": "array",
     "dict": "object",
     "set": "array",
+    "frozenset": "array",
     "tuple": "array",
     "object": "object",
     "array": "array",
@@ -57,6 +59,9 @@ class KernelJsonSchemaBuilder:
             return cls.build_model_schema(parameter_type, description, structured_output)
         if isinstance(parameter_type, type) and issubclass(parameter_type, Enum):
             return cls.build_enum_schema(parameter_type, description)
+        if get_origin(parameter_type) is frozenset:
+            # Route the bare typing.FrozenSet alias (no __args__) by its origin
+            return cls.handle_complex_type(parameter_type, description, structured_output)
         if hasattr(parameter_type, "__annotations__"):
             return cls.build_model_schema(parameter_type, description, structured_output)
         if hasattr(parameter_type, "__args__"):
@@ -185,7 +190,12 @@ class KernelJsonSchemaBuilder:
         args = get_args(parameter_type)
 
         schema: dict[str, Any] = {}
-        if origin is list or origin is set:
+        if origin in (list, set, frozenset):
+            if not args:
+                schema = {"type": "array"}
+                if description:
+                    schema["description"] = description
+                return schema
             item_type = args[0]
             schema = {
                 "type": "array",
