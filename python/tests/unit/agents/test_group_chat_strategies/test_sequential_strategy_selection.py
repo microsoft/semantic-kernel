@@ -106,3 +106,13 @@ async def test_sequential_selection_avoid_selecting_same_agent_twice():
     # According to the condition, we should skip selecting agent_0 again
     assert selected_agent.id == "agent-1"
     assert strategy._index == 1
+
+
+@pytest.mark.parametrize("initial_index", [0, 1])
+async def test_reset_restarts_at_configured_initial_agent(agents, initial_index):
+    strategy = SequentialSelectionStrategy(initial_agent=agents[initial_index])
+    first_run = [await strategy.next(agents, []) for _ in agents]
+
+    strategy.reset()
+
+    assert [await strategy.next(agents, []) for _ in agents] == first_run
