@@ -5,11 +5,13 @@ import sys
 from unittest.mock import patch
 
 import pytest
+from pydantic import Field
 
 from semantic_kernel.agents.orchestration.group_chat import (
     BooleanResult,
     GroupChatOrchestration,
     RoundRobinGroupChatManager,
+    StringResult,
 )
 from semantic_kernel.agents.orchestration.orchestration_base import DefaultTypeAlias, OrchestrationResult
 from semantic_kernel.agents.runtime.in_process.in_process_runtime import InProcessRuntime
@@ -33,6 +35,44 @@ class RoundRobinGroupChatManagerWithUserInput(RoundRobinGroupChatManager):
             result=True,
             reason="Allow user input for testing purposes.",
         )
+
+
+class SeenAgentsGroupChatManager(RoundRobinGroupChatManager):
+    """A custom manager with mutable per-run state: it picks the first agent that has not spoken in this run."""
+
+    seen_agents: list[str] = Field(default_factory=list)
+
+    @override
+    def _reset(self) -> None:
+        super()._reset()
+        # A new list, not `.clear()`: the copy made for a run still shares the list of the original manager.
+        self.seen_agents = []
+
+    @override
+    async def select_next_agent(
+        self,
+        chat_history: ChatHistory,
+        participant_descriptions: dict[str, str],
+    ) -> StringResult:
+        names = list(participant_descriptions)
+        next_agent = next((name for name in names if name not in self.seen_agents), names[0])
+        self.seen_agents.append(next_agent)
+        return StringResult(result=next_agent, reason="First agent that has not spoken in this run.")
+
+
+def recording_agents(speakers: list[str]) -> list[MockAgent]:
+    """Create two mock agents that add their name to `speakers` every time they are invoked."""
+
+    class RecordingMockAgent(MockAgent):
+        async def invoke_stream(self, *args, **kwargs):
+            speakers.append(self.name)
+            async for item in super().invoke_stream(*args, **kwargs):
+                yield item
+
+    return [
+        RecordingMockAgent(name="agent_a", description="test agent"),
+        RecordingMockAgent(name="agent_b", description="test agent"),
+    ]
 
 
 # region GroupChatOrchestration
@@ -96,6 +136,86 @@ async def test_invoke():
         assert result.content == "mock_response"
 
         assert mock_invoke_stream.call_count == 3
+
+
+async def test_invoke_twice_with_the_same_orchestration():
+    """Test that a second invoke of the same orchestration runs the agents again with fresh manager state."""
+    speakers: list[str] = []
+    # The manager already carries a round count and a round-robin position, as after earlier use.
+    # Every run must still start at round 0 with the first member.
+    orchestration = GroupChatOrchestration(
+        members=recording_agents(speakers),
+        manager=RoundRobinGroupChatManager(max_rounds=3, current_round=2, current_index=1),
+    )
+
+    runtime = InProcessRuntime()
+    runtime.start()
+
+    try:
+        first_result = await (await orchestration.invoke(task="first task", runtime=runtime)).get(1.0)
+        first_speakers = speakers[:]
+        speakers.clear()
+        second_result = await (await orchestration.invoke(task="second task", runtime=runtime)).get(1.0)
+    finally:
+        await runtime.stop_when_idle()
+
+    assert first_speakers == ["agent_a", "agent_b", "agent_a"]
+    assert first_result.content == "mock_response"
+    # The second run must not reuse the round count or round-robin position of the first run.
+    assert speakers == ["agent_a", "agent_b", "agent_a"]
+    assert second_result.role == AuthorRole.ASSISTANT
+    assert second_result.content == "mock_response"
+
+
+async def test_overlapping_invocations_with_the_same_orchestration():
+    """Test that two runs of the same orchestration in flight at once do not share or reset manager state."""
+    speakers: list[str] = []
+    manager = RoundRobinGroupChatManager(max_rounds=3)
+    orchestration = GroupChatOrchestration(members=recording_agents(speakers), manager=manager)
+
+    runtime = InProcessRuntime()
+    runtime.start()
+
+    try:
+        # Start the second run while the first one is still in progress.
+        first = await orchestration.invoke(task="first task", runtime=runtime)
+        second = await orchestration.invoke(task="second task", runtime=runtime)
+        first_result = await first.get(2.0)
+        second_result = await second.get(2.0)
+    finally:
+        await runtime.stop_when_idle()
+
+    # Each run does its own three rounds (agent_a > agent_b > agent_a), no more and no less.
+    assert sorted(speakers) == ["agent_a", "agent_a", "agent_a", "agent_a", "agent_b", "agent_b"]
+    assert first_result.content == "mock_response"
+    assert second_result.content == "mock_response"
+    # The runs use their own copies, so the manager given to the orchestration is never changed.
+    assert manager.current_round == 0
+    assert manager.current_index == 0
+
+
+async def test_overlapping_invocations_with_custom_manager_state():
+    """Test that overlapping runs do not share the mutable per-run state of a custom manager."""
+    speakers: list[str] = []
+    manager = SeenAgentsGroupChatManager(max_rounds=2, seen_agents=["agent_a"])
+    orchestration = GroupChatOrchestration(members=recording_agents(speakers), manager=manager)
+
+    runtime = InProcessRuntime()
+    runtime.start()
+
+    try:
+        # Start the second run while the first one is still in progress.
+        first = await orchestration.invoke(task="first task", runtime=runtime)
+        second = await orchestration.invoke(task="second task", runtime=runtime)
+        await first.get(2.0)
+        await second.get(2.0)
+    finally:
+        await runtime.stop_when_idle()
+
+    # Each run starts with its own empty list, so each one calls agent_a and then agent_b.
+    assert sorted(speakers) == ["agent_a", "agent_a", "agent_b", "agent_b"]
+    # The runs neither cleared nor extended the list of the manager given to the orchestration.
+    assert manager.seen_agents == ["agent_a"]
 
 
 async def test_invoke_with_list():
