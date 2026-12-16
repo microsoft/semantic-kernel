@@ -227,7 +227,7 @@ class KernelFunction(KernelBaseModel):
 
     @abstractmethod
     async def _invoke_internal(self, context: FunctionInvocationContext) -> None:
-        """Internal invoke method of the the function with the given arguments.
+        """Internal invoke method of the function with the given arguments.
 
         This function should be implemented by the subclass.
         It relies on updating the context with the result from the function.
@@ -299,7 +299,7 @@ class KernelFunction(KernelBaseModel):
 
     @abstractmethod
     async def _invoke_internal_stream(self, context: FunctionInvocationContext) -> None:
-        """Internal invoke method of the the function with the given arguments.
+        """Internal invoke method of the function with the given arguments.
 
         The abstract method is defined without async because otherwise the typing fails.
         A implementation of this function should be async.
@@ -431,7 +431,7 @@ class KernelFunction(KernelBaseModel):
             kernel: The kernel to use, if None, a kernel is created.
 
         Returns:
-            AIFunction: The agent framework tool.
+            FunctionTool: The agent framework tool.
         """
         import json
 
@@ -440,11 +440,11 @@ class KernelFunction(KernelBaseModel):
         from semantic_kernel.kernel import Kernel
 
         try:
-            from agent_framework import AIFunction
+            from agent_framework import FunctionTool
 
         except ImportError as e:
             raise ImportError(
-                "agent_framework is not installed. Please install it with 'pip install agent-framework-core'"
+                "agent_framework 1.0 or later is required. Please install it with 'pip install agent-framework-core'"
             ) from e
 
         if not kernel:
@@ -482,9 +482,9 @@ class KernelFunction(KernelBaseModel):
                 return json.dumps(result.value)
             return "The function did not return a result."
 
-        return AIFunction(
+        return FunctionTool(
             name=name,
-            description=description,
+            description=description or "",
             input_model=input_model,
             func=wrapper,
         )

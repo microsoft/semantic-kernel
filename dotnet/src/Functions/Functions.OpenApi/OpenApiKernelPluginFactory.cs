@@ -89,6 +89,7 @@ public static partial class OpenApiKernelPluginFactory
             httpClient,
             executionParameters?.AuthCallback,
             executionParameters?.UserAgent,
+            executionParameters?.ServerUrlValidationOptions,
             cancellationToken).ConfigureAwait(false);
 
         return await CreateOpenApiPluginAsync(
@@ -267,10 +268,13 @@ public static partial class OpenApiKernelPluginFactory
         Uri? documentUri = null,
         ILoggerFactory? loggerFactory = null)
     {
+        var parameterFilter = executionParameters?.ParameterFilter;
+        var exclusions = parameterFilter is not null ? new RestApiParameterExclusions() : null;
         IReadOnlyList<RestApiParameter> restOperationParameters = operation.GetParameters(
             executionParameters?.EnableDynamicPayload ?? true,
             executionParameters?.EnablePayloadNamespacing ?? false,
-            executionParameters?.ParameterFilter
+            parameterFilter,
+            exclusions
         );
 
         var logger = loggerFactory?.CreateLogger(typeof(OpenApiKernelExtensions)) ?? NullLogger.Instance;
@@ -285,7 +289,8 @@ public static partial class OpenApiKernelPluginFactory
                     KernelFunction = function,
                     KernelArguments = variables,
                     ServerUrlOverride = executionParameters?.ServerUrlOverride,
-                    ApiHostUrl = documentUri is not null ? new Uri(documentUri.GetLeftPart(UriPartial.Authority)) : null
+                    ApiHostUrl = documentUri is not null ? new Uri(documentUri.GetLeftPart(UriPartial.Authority)) : null,
+                    ParameterExclusions = exclusions,
                 };
 
                 return await runner.RunAsync(operation, variables, options, cancellationToken).ConfigureAwait(false);

@@ -185,9 +185,10 @@ public sealed class HttpPlugin
         if (!this.AllowPrivateNetworkAccess)
         {
             validatedAddresses = await PublicNetworkAddressValidator.ValidateAsync(
-                uri, cancellationToken,
+                uri,
                 dnsResolver: this._dnsResolver,
-                configurationHint: $"To allow trusted internal endpoints, set {nameof(this.AllowPrivateNetworkAccess)} = true.").ConfigureAwait(false);
+                configurationHint: $"To allow trusted internal endpoints, set {nameof(this.AllowPrivateNetworkAccess)} = true.",
+                cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         using var request = new HttpRequestMessage(method, uri) { Content = requestContent };

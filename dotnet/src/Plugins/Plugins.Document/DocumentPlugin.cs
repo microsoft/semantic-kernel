@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Security;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -87,14 +88,12 @@ public sealed class DocumentPlugin
         [Description("Path to the file to read")] string filePath,
         CancellationToken cancellationToken = default)
     {
-        var canonicalPath = CanonicalizePath(filePath);
-
-        this._logger.LogDebug("Reading text from {0}", canonicalPath);
-
-        if (!this.IsFilePathAllowed(canonicalPath))
+        if (!this.TryGetAllowedFilePath(filePath, out var canonicalPath))
         {
             throw new InvalidOperationException("Reading from the provided location is not allowed.");
         }
+
+        this._logger.LogDebug("Reading text from {0}", canonicalPath);
 
         using var stream = await this._fileSystemConnector.GetFileContentStreamAsync(
             canonicalPath, this._allowedDirectories!, cancellationToken).ConfigureAwait(false);
@@ -110,9 +109,7 @@ public sealed class DocumentPlugin
         [Description("Destination file path")] string filePath,
         CancellationToken cancellationToken = default)
     {
-        var canonicalPath = CanonicalizePath(filePath);
-
-        if (!this.IsFilePathAllowed(canonicalPath))
+        if (!this.TryGetAllowedFilePath(filePath, out var canonicalPath))
         {
             throw new InvalidOperationException("Writing to the provided location is not allowed.");
         }
@@ -134,36 +131,45 @@ public sealed class DocumentPlugin
     private HashSet<string>? _allowedDirectories = [];
 
     /// <summary>
-    /// Expands environment variables and resolves the path to its canonical form.
+    /// Expands environment variables, resolves the path to its canonical form and checks whether it
+    /// falls within one of the allowed directories. Subdirectories of allowed directories are also permitted.
     /// The connector must still enforce the allowed directories when opening the file.
     /// </summary>
-    private static string CanonicalizePath(string path)
+    private bool TryGetAllowedFilePath(string path, out string canonicalPath)
     {
-        var fullPath = SecureFileSystem.NormalizePath(path, expandEnvironmentVariables: true);
-        return PathUtilities.GetSafeFullPath(fullPath);
-    }
+        // String-only normalization: expands environment variables and rejects UNC paths without touching the filesystem.
+        canonicalPath = SecureFileSystem.NormalizePath(path, expandEnvironmentVariables: true);
 
-    /// <summary>
-    /// Checks whether a canonicalized file path falls within one of the allowed directories.
-    /// Subdirectories of allowed directories are also permitted.
-    /// </summary>
-    private bool IsFilePathAllowed(string canonicalPath)
-    {
-        string? directoryPath = Path.GetDirectoryName(canonicalPath);
-
-        if (string.IsNullOrEmpty(directoryPath))
+        if (string.IsNullOrEmpty(Path.GetDirectoryName(canonicalPath)))
         {
-            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(canonicalPath));
+            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(path));
         }
 
+        // Avoid probing the filesystem when no directories are allowed.
         if (this._allowedDirectories is null || this._allowedDirectories.Count == 0)
         {
             return false;
         }
 
+        try
+        {
+            canonicalPath = PathUtilities.GetSafeFullPath(canonicalPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or SecurityException)
+        {
+            // Caller-path resolution failures must not disclose filesystem details.
+            return false;
+        }
+
+        var directoryPath = Path.GetDirectoryName(canonicalPath);
+        if (string.IsNullOrEmpty(directoryPath))
+        {
+            throw new ArgumentException("Invalid file path, a fully qualified file location must be specified.", nameof(path));
+        }
+
         foreach (var allowedDirectory in this._allowedDirectories)
         {
-            var canonicalAllowed = PathUtilities.GetSafeFullPath(allowedDirectory);
+            var canonicalAllowed = PathUtilities.GetSafeFullPath(SecureFileSystem.NormalizePath(allowedDirectory));
             var separator = Path.DirectorySeparatorChar.ToString();
             if (!canonicalAllowed.EndsWith(separator, PathUtilities.PathComparison))
             {
