@@ -83,11 +83,15 @@ jobs:
           uv venv
           uv pip install --editable . --requirements pyproject.toml --all-extras --group dev --upgrade --prerelease=if-necessary-or-explicit
       - name: Google auth
+        # Google integration tests are disabled while the CI project is inaccessible.
+        # To re-enable them, restore Google auth and gcloud and remove the Google filters below.
+        if: false
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ vars.VERTEX_AI_PROJECT_ID }}
           credentials_json: ${{ secrets.VERTEX_AI_SERVICE_ACCOUNT_KEY }}
       - name: Set up gcloud
+        if: false
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Configure AWS Credentials
         # Bedrock tests are disabled while the integration credentials are invalid.
@@ -167,7 +171,7 @@ jobs:
         shell: bash
         # test_concepts.py and test_learn_resources.py connect to Azure OpenAI as soon as they are loaded, so they are left out while Azure login is switched off.
         run: |
-          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock" ./tests/integration/completions ./tests/integration/embeddings --ignore=./tests/samples/test_concepts.py --ignore=./tests/samples/test_learn_resources.py ./tests/samples ./tests/integration/cross_language
+          uv run --no-sync pytest -v --log-cli-level=INFO --durations=20 -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/completions ./tests/integration/embeddings --ignore=./tests/samples/test_concepts.py --ignore=./tests/samples/test_learn_resources.py ./tests/samples ./tests/integration/cross_language
 
   python-merge-gate-multi-modality:
     name: Python Pre-Merge Integration Tests - Multi-Modality
@@ -478,11 +482,14 @@ jobs:
           ollama pull ${{ vars.OLLAMA_EMBEDDING_MODEL_ID }}
           ollama list
       - name: Google auth
+        # Google integration tests are disabled while the CI project is inaccessible.
+        if: false
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ vars.VERTEX_AI_PROJECT_ID }}
           credentials_json: ${{ secrets.VERTEX_AI_SERVICE_ACCOUNT_KEY }}
       - name: Set up gcloud
+        if: false
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Configure AWS Credentials
         # Bedrock tests are disabled while the integration credentials are invalid.
@@ -514,7 +521,7 @@ jobs:
         shell: bash
         # Ollama tests are very unstable at the moment. It often fails to pull models from the Ollama server. Thus, Ollama is disabled for now.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock" ./tests/integration/completions
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/completions
       - name: Run Integration Tests - Embeddings
         id: run_tests_embeddings
         env: *integration-env
@@ -522,7 +529,7 @@ jobs:
         shell: bash
         # Ollama tests are very unstable at the moment. It often fails to pull models from the Ollama server. Thus, Ollama is disabled for now.
         run: |
-          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock" ./tests/integration/embeddings
+          uv run --no-sync pytest -v -n logical --dist loadfile --dist worksteal -m "not ollama and not azure" -k "not bedrock and not google_ai and not vertex_ai" ./tests/integration/embeddings
       - name: Run Integration Tests - Memory
         id: run_tests_memory
         timeout-minutes: 5

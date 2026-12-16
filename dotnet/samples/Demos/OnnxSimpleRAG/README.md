@@ -19,7 +19,7 @@ In this example we setup two ONNX AI Services:
 
 ## Prerequisites
 
-- [.NET 10](https://dotnet.microsoft.com/download/dotnet/10.0).
+- [.NET 11](https://dotnet.microsoft.com/download/dotnet/11.0).
 
 ## 1. Configuring the sample
 

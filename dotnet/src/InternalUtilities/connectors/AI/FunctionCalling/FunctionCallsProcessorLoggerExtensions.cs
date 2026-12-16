@@ -53,7 +53,7 @@ internal static partial class FunctionCallsProcessorLoggingExtensions
     {
         if (logger.IsEnabled(LogLevel.Debug))
         {
-            var functionsLog = (configuration.Functions != null && configuration.Functions.Any())
+            var functionsLog = (configuration.Functions is { Count: > 0 })
                 ? string.Join(", ", configuration.Functions.Select(f => FunctionName.ToFullyQualifiedName(f.Name, f.PluginName)))
                 : "None (Function calling is disabled)";
 
