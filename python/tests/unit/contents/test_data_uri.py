@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from pydantic_core import Url
 
 from semantic_kernel.contents.utils.data_uri import DataUri
 from semantic_kernel.exceptions.content_exceptions import ContentInitializationError
@@ -109,6 +110,37 @@ def test_data_uri_from_data_uri_str(
 def test_data_uri_from_data_uri_fail(uri: str, exception: type[Exception]):
     with pytest.raises(exception):
         DataUri.from_data_uri(uri)
+
+
+@pytest.mark.parametrize("as_url", [False, True])
+@pytest.mark.parametrize(
+    "payload, expected",
+    [
+        ("/w%3D%3D", b"\xff"),
+        ("%2Fw==", b"\xff"),
+        ("%2Bw%3D%3D", b"\xfb"),
+        ("%2B%2F8%3D", b"\xfb\xff"),
+        ("%2fw%3d%3d", b"\xff"),
+    ],
+)
+def test_percent_encoded_base64_payload(payload: str, expected: bytes, as_url: bool):
+    uri = f"data:application/octet-stream;base64,{payload}"
+
+    result = DataUri.from_data_uri(Url(uri) if as_url else uri)
+
+    assert result.data_bytes == expected
+    assert result.mime_type == "application/octet-stream"
+    assert result.data_format == "base64"
+
+
+def test_percent_encoded_base64_payload_is_decoded_only_once():
+    with pytest.raises(ContentInitializationError, match="Invalid base64 data"):
+        DataUri.from_data_uri("data:application/octet-stream;base64,%252Fw%253D%253D")
+
+
+def test_direct_base64_input_does_not_url_decode():
+    with pytest.raises(ContentInitializationError, match="Invalid base64 data"):
+        DataUri(data_str="%2Fw%3D%3D", data_format="base64")
 
 
 def test_data_uri_to_string_with_extra_metadata():

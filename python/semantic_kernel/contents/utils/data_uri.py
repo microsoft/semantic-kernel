@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any, TypeVar
+from urllib.parse import unquote
 
 from numpy import ndarray
 from pydantic import Field, ValidationError, field_validator
@@ -140,6 +141,8 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         if not match:
             raise ContentInitializationError("Invalid data uri format.")
         matches = match.groupdict()
+        if (matches.get("data_format") or "").lower() == "base64":
+            matches["data_str"] = unquote(matches["data_str"])
         if not matches.get("data_format"):
             matches.pop("data_format")
         if not matches.get("parameters"):
