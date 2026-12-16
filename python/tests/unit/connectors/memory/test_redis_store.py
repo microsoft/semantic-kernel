@@ -444,3 +444,35 @@ def test_hash_deserialization_decodes_aliased_vector(aliased_collection):
     record = aliased_collection._deserialize_dict_to_data_model(records[0], include_vectors=True)
 
     assert record == {"id": "key1", "content": "hello", "vector": [1.0, 2.0, 3.0]}
+
+
+def _redis_in_definition():
+    return VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="tag", type="str"),
+            VectorStoreField("data", name="num", type="int"),
+            VectorStoreField("data", name="content", type="str", is_full_text_indexed=True),
+            VectorStoreField("vector", name="vector", dimensions=3, type="float"),
+        ]
+    )
+
+
+@mark.parametrize(
+    "filter, expected",
+    [
+        ('lambda x: x.tag in ["a", "b"]', "@tag:{a|b}"),
+        ("lambda x: x.num in [1, 2]", "(@num:[1 1] | @num:[2 2])"),
+        ('lambda x: x.content in ("a", "b")', '(@content:("a") | @content:("b"))'),
+        ('lambda x: x.tag not in ["a", "b"]', "(-@tag:{a|b})"),
+        ("lambda x: x.num not in [1, 2]", "((-@num:[1 1]) (-@num:[2 2]))"),
+    ],
+)
+def test_redis_lambda_filter_in_list(redis_unit_test_env, filter, expected):
+    collection = RedisHashsetCollection(
+        record_type=dict,
+        collection_name="test",
+        definition=_redis_in_definition(),
+        prefix_collection_name_to_key_names=False,
+    )
+    assert str(collection._build_filter(filter)) == expected

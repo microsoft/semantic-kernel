@@ -805,3 +805,26 @@ async def test_azure_cosmos_db_no_sql_collection_exists_is_true_when_the_read_su
     container_proxy.read = AsyncMock(return_value={"id": collection_name})
 
     assert await _collection(record_type, collection_name, container_proxy).collection_exists() is True
+
+
+def test_azure_cosmos_db_no_sql_build_filter_in_list(
+    azure_cosmos_db_no_sql_unit_test_env,
+    record_type,
+    collection_name: str,
+) -> None:
+    """Test Cosmos DB filter building turns 'in'/'not in' with a list into ARRAY_CONTAINS over bound parameters."""
+    vector_collection = CosmosNoSqlCollection(
+        record_type=record_type,
+        collection_name=collection_name,
+    )
+
+    filter_string, parameters = vector_collection._build_filter('lambda x: x.content in ["a", "O\'Reilly"]')
+    assert filter_string == "ARRAY_CONTAINS([@filter_p0, @filter_p1], c.content)"
+    assert parameters == [
+        {"name": "@filter_p0", "value": "a"},
+        {"name": "@filter_p1", "value": "O'Reilly"},
+    ]
+
+    filter_string, parameters = vector_collection._build_filter('lambda x: x.content not in ("a", "b")')
+    assert filter_string == "NOT ARRAY_CONTAINS([@filter_p0, @filter_p1], c.content)"
+    assert len(parameters) == 2

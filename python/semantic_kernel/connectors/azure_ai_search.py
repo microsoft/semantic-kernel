@@ -690,8 +690,12 @@ class AzureAISearchCollection(
                 op = node.ops[0]
                 match op:
                     case ast.In():
+                        if isinstance(right, list):
+                            return "(" + " or ".join(f"{left} eq {v}" for v in right) + ")" if right else "false"
                         return f"search.ismatch({left}, '{right}')"
                     case ast.NotIn():
+                        if isinstance(right, list):
+                            return "not (" + " or ".join(f"{left} eq {v}" for v in right) + ")" if right else "true"
                         return f"not search.ismatch({left}, '{right}')"
                     case ast.Eq():
                         return f"{left} eq {right}"
@@ -719,6 +723,8 @@ class AzureAISearchCollection(
                         raise NotImplementedError("Invert operation is not supported.")
                     case ast.Not():
                         return f"not {self._lambda_parser(node.operand)}"
+            case ast.List() | ast.Tuple():
+                return [self._lambda_parser(elt) for elt in node.elts]
             case ast.Attribute():
                 # Support nested property chains
                 return _parse_attribute_chain(node)
