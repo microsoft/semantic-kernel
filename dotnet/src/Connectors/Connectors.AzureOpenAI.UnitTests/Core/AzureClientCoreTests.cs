@@ -74,4 +74,26 @@ public sealed class AzureClientCoreTests : IDisposable
         Assert.NotNull(azureClientCore.Client);
         Assert.Equal(deploymentName, azureClientCore.DeploymentName);
     }
+
+    [Fact]
+    public void AzureOpenAIClientSubClientsInitializeWithoutRuntimeCompatibilityErrors()
+    {
+        // Arrange: guards against OpenAI SDK constructor breaks with Azure.AI.OpenAI (OpenAI 2.11+ breaks GetResponsesClient and GetAssistantClient).
+        var azureClient = new AzureOpenAIClient(
+            new Uri("https://test-endpoint.openai.azure.com/"),
+            new Mock<TokenCredential>().Object);
+
+        // Act & Assert
+#pragma warning disable OPENAI001
+        Assert.NotNull(azureClient.GetChatClient("test-deployment"));
+        Assert.NotNull(azureClient.GetEmbeddingClient("test-deployment"));
+        Assert.NotNull(azureClient.GetImageClient("test-deployment"));
+        Assert.NotNull(azureClient.GetAudioClient("test-deployment"));
+        Assert.NotNull(azureClient.GetAssistantClient());
+        Assert.NotNull(azureClient.GetResponsesClient());
+        Assert.NotNull(azureClient.GetOpenAIFileClient());
+        Assert.NotNull(azureClient.GetVectorStoreClient());
+        Assert.NotNull(azureClient.GetBatchClient());
+#pragma warning restore OPENAI001
+    }
 }
