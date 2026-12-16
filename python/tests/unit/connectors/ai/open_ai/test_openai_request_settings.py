@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from semantic_kernel.connectors.ai.open_ai.prompt_execution_settings.azure_chat_prompt_execution_settings import (
     AzureAISearchDataSource,
@@ -382,3 +382,14 @@ def test_openai_chat_prompt_execution_settings_with_invalid_structured_output():
     settings = OpenAIChatPromptExecutionSettings()
     with pytest.raises(ServiceInvalidExecutionSettingsError):
         settings.response_format = "invalid"
+
+
+@pytest.mark.parametrize("effort", ["minimal", "low", "medium", "high"])
+def test_openai_chat_prompt_execution_settings_reasoning_effort(effort):
+    settings = OpenAIChatPromptExecutionSettings(reasoning_effort=effort)
+    assert settings.prepare_settings_dict()["reasoning_effort"] == effort
+
+
+def test_openai_chat_prompt_execution_settings_reasoning_effort_invalid():
+    with pytest.raises(ValidationError):
+        OpenAIChatPromptExecutionSettings(reasoning_effort="bogus")
