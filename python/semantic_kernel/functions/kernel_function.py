@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import asyncio
 import json
 import logging
 import time
@@ -289,7 +290,7 @@ class KernelFunction(KernelBaseModel):
                     current_span.set_attribute(TOOL_CALL_RESULT, result)
 
                 return function_context.result
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
             finally:
@@ -373,7 +374,7 @@ class KernelFunction(KernelBaseModel):
                     except Exception as e:
                         results.append(str(e))
                     current_span.set_attribute(TOOL_CALL_RESULT, json.dumps(results))
-            except Exception as e:
+            except (Exception, asyncio.CancelledError) as e:
                 self._handle_exception(current_span, e, attributes)
                 raise e
             finally:
