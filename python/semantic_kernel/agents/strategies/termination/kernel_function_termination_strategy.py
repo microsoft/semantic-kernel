@@ -34,7 +34,7 @@ class KernelFunctionTerminationStrategy(TerminationStrategy):
     function: KernelFunction
     kernel: Kernel
     result_parser: Callable[..., bool] = Field(
-        default_factory=lambda: (lambda result: str(result).strip().lower() == "true")
+        default_factory=lambda: lambda result: str(result).strip().lower() == "true"
     )
     history_reducer: ChatHistoryReducer | None = None
 
@@ -59,26 +59,16 @@ class KernelFunctionTerminationStrategy(TerminationStrategy):
                 history = reduced_history.messages
 
         original_arguments = self.arguments or KernelArguments()
-        execution_settings = original_arguments.execution_settings or {}
+        if "settings" in original_arguments:
+            # A settings key in the mapping takes precedence over constructor settings.
+            original_arguments = KernelArguments(**original_arguments)
 
         messages = [message.to_dict(role_key="role", content_key="content") for message in history]
 
-        filtered_arguments = {
+        arguments = original_arguments | {
             self.agent_variable_name: agent.name or agent.id,
             self.history_variable_name: messages,
         }
-
-        extracted_settings = {key: setting.model_dump() for key, setting in execution_settings.items()}
-
-        combined_arguments = {
-            **original_arguments,
-            **extracted_settings,
-            **{k: v for k, v in filtered_arguments.items()},
-        }
-
-        arguments = KernelArguments(
-            **combined_arguments,
-        )
 
         logger.info(f"should_agent_terminate, function invoking: `{self.function.fully_qualified_name}`")
 

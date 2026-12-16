@@ -1,8 +1,11 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from semantic_kernel.agents.strategies import KernelFunctionTerminationStrategy
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
@@ -67,7 +70,8 @@ async def test_should_agent_terminate_with_none_result():
     mock_function.invoke.assert_awaited_once()
 
 
-async def test_should_agent_terminate_custom_arguments():
+@pytest.mark.parametrize("use_settings_key", [False, True], ids=["constructor", "settings-key"])
+async def test_should_agent_terminate_custom_arguments(use_settings_key):
     agent = MockAgent(id="test-agent-id")
     history = [MagicMock(spec=ChatMessageContent)]
 
@@ -75,7 +79,11 @@ async def test_should_agent_terminate_custom_arguments():
     mock_function.invoke.return_value = MagicMock(value=True)
     mock_kernel = MagicMock(spec=Kernel)
 
-    custom_args = KernelArguments(execution_settings={"some_setting": MagicMock(model_dump=lambda: {"key": "value"})})
+    settings = PromptExecutionSettings(service_id="routing")
+    constructor_settings = PromptExecutionSettings(service_id="fallback") if use_settings_key else settings
+    custom_args = KernelArguments(settings=constructor_settings, routing="template value")
+    if use_settings_key:
+        custom_args["settings"] = {"routing": settings}
 
     strategy = KernelFunctionTerminationStrategy(
         agents=[agent],
@@ -85,12 +93,13 @@ async def test_should_agent_terminate_custom_arguments():
         result_parser=lambda result: result.value,
     )
 
-    with patch.object(KernelArguments, "__init__", return_value=None) as mock_init:
-        result = await strategy.should_agent_terminate(agent, history)
-        mock_init.assert_called_once()
+    result = await strategy.should_agent_terminate(agent, history)
 
     assert result is True
-    mock_function.invoke.assert_awaited_once()
+    invoked_args = mock_function.invoke.await_args.kwargs["arguments"]
+    assert invoked_args.execution_settings == {"routing": settings}
+    assert invoked_args["routing"] == "template value"
+    assert "settings" not in invoked_args
 
 
 async def test_should_agent_terminate_result_parser_awaitable():
