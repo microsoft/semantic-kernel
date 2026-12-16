@@ -60,6 +60,11 @@ def test_percent_encoded_base64_data_uri_roundtrip():
     assert BinaryContent.from_element(binary.to_element()).data == b"\xfb\xff"
 
 
+def test_percent_encoded_non_ascii_base64_data_uri_raises_content_error():
+    with pytest.raises(ContentInitializationError, match="Invalid base64 data"):
+        BinaryContent(data_uri="data:application/octet-stream;base64,%FF")
+
+
 def test_create_data_uri_with_params():
     binary = BinaryContent(data_uri="data:image/jpeg;foo=bar;base64,dGVzdF9kYXRh")
     assert binary.metadata == {"foo": "bar"}

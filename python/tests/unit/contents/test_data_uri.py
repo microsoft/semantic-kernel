@@ -138,6 +138,15 @@ def test_percent_encoded_base64_payload_is_decoded_only_once():
         DataUri.from_data_uri("data:application/octet-stream;base64,%252Fw%253D%253D")
 
 
+@pytest.mark.parametrize("as_url", [False, True])
+@pytest.mark.parametrize("payload", ["%FF", "%80", "%C3%A9", "%E2%82%AC"])
+def test_percent_encoded_non_ascii_base64_raises_content_error(payload: str, as_url: bool):
+    uri = f"data:application/octet-stream;base64,{payload}"
+
+    with pytest.raises(ContentInitializationError, match="Invalid base64 data"):
+        DataUri.from_data_uri(Url(uri) if as_url else uri)
+
+
 def test_direct_base64_input_does_not_url_decode():
     with pytest.raises(ContentInitializationError, match="Invalid base64 data"):
         DataUri(data_str="%2Fw%3D%3D", data_format="base64")

@@ -142,7 +142,10 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             raise ContentInitializationError("Invalid data uri format.")
         matches = match.groupdict()
         if (matches.get("data_format") or "").lower() == "base64":
-            matches["data_str"] = unquote(matches["data_str"])
+            payload = unquote(matches["data_str"])
+            if not payload.isascii():
+                raise ContentInitializationError("Invalid base64 data.")
+            matches["data_str"] = payload
         if not matches.get("data_format"):
             matches.pop("data_format")
         if not matches.get("parameters"):
