@@ -262,7 +262,11 @@ class GoogleSearch(KernelBaseModel, TextSearch):
         )
 
         full_url = f"{CUSTOM_SEARCH_URL}{self._build_query(query, options)}"
-        headers = {"user_agent": SEMANTIC_KERNEL_USER_AGENT}
+        # Keep the API key out of the URL, since httpx and HTTPStatusError put the URL in log messages.
+        headers = {
+            "x-goog-api-key": self.settings.api_key.get_secret_value(),
+            "user_agent": SEMANTIC_KERNEL_USER_AGENT,
+        }
         try:
             async with AsyncClient(timeout=5) as client:
                 response = await client.get(full_url, headers=headers)
@@ -293,7 +297,6 @@ class GoogleSearch(KernelBaseModel, TextSearch):
 
     def _build_query(self, query: str, options: SearchOptions) -> str:
         params = {
-            "key": self.settings.api_key.get_secret_value(),
             "cx": self.settings.engine_id,
             "num": options.top,
             "start": options.skip,
