@@ -55,8 +55,10 @@
 
                 agentMessage.Text += update;
 
-                // Trigger UI update
+                // Trigger incremental UI updates as streamed chunks arrive.
+#pragma warning disable BL0012
                 this.StateHasChanged();
+#pragma warning restore BL0012
             }
         }
     }

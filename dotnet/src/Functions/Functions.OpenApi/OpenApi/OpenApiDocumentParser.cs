@@ -606,7 +606,7 @@ public sealed class OpenApiDocumentParser(ILoggerFactory? loggerFactory = null)
     /// </param>
     private void AssertReadingSuccessful(ReadResult readResult, bool ignoreNonCompliantErrors)
     {
-        if (readResult.OpenApiDiagnostic.Errors.Any())
+        if (readResult.OpenApiDiagnostic.Errors.Count > 0)
         {
             var title = readResult.OpenApiDocument.Info?.Title;
             var errors = string.Join(";", readResult.OpenApiDiagnostic.Errors);
