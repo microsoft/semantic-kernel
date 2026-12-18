@@ -1022,3 +1022,28 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_call_tool_raises_when_the_tool_reports_an_error():
+    mock_session = AsyncMock(spec=ClientSession)
+    mock_session._request_id = 1
+    mock_session.call_tool = AsyncMock(
+        return_value=types.CallToolResult(
+            content=[types.TextContent(type="text", text="card declined")],
+            isError=True,
+        )
+    )
+    async with MCPStreamableHttpPlugin(name="test", url="http://localhost:8080/mcp", session=mock_session) as plugin:
+        with pytest.raises(FunctionExecutionException, match="Tool 'charge' returned an error: card declined"):
+            await plugin.call_tool("charge", amount=10)
+
+
+async def test_mcp_call_tool_returns_contents_on_success():
+    mock_session = AsyncMock(spec=ClientSession)
+    mock_session._request_id = 1
+    mock_session.call_tool = AsyncMock(
+        return_value=types.CallToolResult(content=[types.TextContent(type="text", text="ok")], isError=False)
+    )
+    async with MCPStreamableHttpPlugin(name="test", url="http://localhost:8080/mcp", session=mock_session) as plugin:
+        result = await plugin.call_tool("charge", amount=10)
+    assert [str(c) for c in result] == ["ok"]

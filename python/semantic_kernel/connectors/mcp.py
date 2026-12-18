@@ -626,11 +626,16 @@ class MCPPluginBase:
                 "Tools are not loaded for this server, please set load_tools=True in the constructor."
             )
         try:
-            return _mcp_call_tool_result_to_kernel_contents(await self.session.call_tool(tool_name, arguments=kwargs))
+            result = await self.session.call_tool(tool_name, arguments=kwargs)
         except McpError:
             raise
         except Exception as ex:
             raise FunctionExecutionException(f"Failed to call tool '{tool_name}'.") from ex
+        if result.isError:
+            # A failed MCP tool is a normal result with isError set; report it as a failed call.
+            message = "\n".join(item.text for item in result.content if isinstance(item, types.TextContent))
+            raise FunctionExecutionException(f"Tool '{tool_name}' returned an error: {message or 'no details'}")
+        return _mcp_call_tool_result_to_kernel_contents(result)
 
     async def get_prompt(self, prompt_name: str, **kwargs: Any) -> list[ChatMessageContent]:
         """Call a prompt with the given arguments."""
