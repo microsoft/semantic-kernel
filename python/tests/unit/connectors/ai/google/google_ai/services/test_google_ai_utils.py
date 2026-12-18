@@ -6,6 +6,7 @@ from google.genai.types import FinishReason, GenerateContentResponse, GenerateCo
 from semantic_kernel.connectors.ai.google.google_ai.services.utils import (
     finish_reason_from_google_ai_to_semantic_kernel,
     format_assistant_message,
+    format_tool_message,
     format_user_message,
     get_completion_token_count,
     kernel_function_metadata_to_google_ai_function_call_format,
@@ -301,3 +302,24 @@ def test_text_completion_usage_counts_thinking_tokens(google_ai_unit_test_env) -
     )
     usage = GoogleAITextCompletion()._get_metadata_from_response(response)["usage"]
     assert (usage.prompt_tokens, usage.completion_tokens) == (5, 50)
+
+
+@pytest.mark.parametrize("thought_signature", [None, b"signature"])
+def test_format_assistant_message_uses_gemini_name_for_plugin_function(thought_signature) -> None:
+    """The function call in the history must use the declared name, like the function response."""
+    metadata = KernelFunctionMetadata(name="get_weather", plugin_name="weather", is_prompt=False, parameters=[])
+    declared_name = kernel_function_metadata_to_google_ai_function_call_format(metadata)["name"]
+    function_call = FunctionCallContent(
+        id="get_weather_0",
+        name="weather-get_weather",
+        arguments={},
+        metadata={"thought_signature": thought_signature} if thought_signature else None,
+    )
+    function_result = FunctionResultContent.from_function_call_content_and_result(function_call, "sunny")
+
+    formatted_call = format_assistant_message(ChatMessageContent(role=AuthorRole.ASSISTANT, items=[function_call]))
+    formatted_result = format_tool_message(function_result.to_chat_message_content())
+
+    assert declared_name == "weather__get_weather"
+    assert formatted_call[0].function_call.name == declared_name
+    assert formatted_result[0].function_response.name == declared_name
