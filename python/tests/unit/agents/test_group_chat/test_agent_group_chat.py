@@ -357,4 +357,28 @@ async def test_invoke_streaming_agent_with_none_defined_errors(agents):
             pass
 
 
+async def test_reduce_history_preserves_system_message():
+    history = ChatHistoryTruncationReducer(target_count=3)
+    history.add_system_message("Keep the answer brief.")
+    history.add_user_message("First question")
+    history.add_assistant_message("First answer")
+    history.add_user_message("Second question")
+    history.add_assistant_message("Second answer")
+
+    group_chat = AgentGroupChat(chat_history=history)
+    is_reduced = await group_chat.reduce_history()
+
+    assert is_reduced is True
+    assert [msg.role for msg in group_chat.history.messages] == [
+        AuthorRole.SYSTEM,
+        AuthorRole.USER,
+        AuthorRole.ASSISTANT,
+    ]
+    assert [msg.content for msg in group_chat.history.messages] == [
+        "Keep the answer brief.",
+        "Second question",
+        "Second answer",
+    ]
+
+
 # endregion
