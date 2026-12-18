@@ -3,6 +3,7 @@
 import logging
 from typing import Annotated, Any, Literal
 
+from openai.types.shared import ReasoningEffort
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
@@ -96,9 +97,10 @@ class OpenAIChatPromptExecutionSettings(OpenAIPromptExecutionSettings):
         ),
     ] = None
     reasoning_effort: Annotated[
-        Literal["low", "medium", "high"] | None,
+        ReasoningEffort,
         Field(
-            description="Adjusts reasoning effort (low/medium/high). Lower values reduce response time and token usage."
+            description="Adjusts reasoning effort (for example minimal/low/medium/high; the accepted values follow "
+            "the installed openai package). Lower values reduce response time and token usage."
         ),
     ] = None
     extra_body: dict[str, Any] | None = None
