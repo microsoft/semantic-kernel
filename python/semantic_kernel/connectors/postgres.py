@@ -247,7 +247,12 @@ def _convert_dict_to_row(
             return json.dumps(v)
         return v
 
-    return tuple(_convert(record.get(field.storage_name or field.name)) for field in fields)
+    # Dict/dataclass records are keyed by storage name, pydantic records by field name
+    # (see _serialize_data_model_to_dict), so fall back to the field name.
+    return tuple(
+        _convert(record[field.storage_name] if field.storage_name in record else record.get(field.name))
+        for field in fields
+    )
 
 
 # region: Settings
@@ -538,6 +543,8 @@ class PostgresCollection(
                 )
                 keys.extend(
                     record[self.definition.key_field_storage_name]  # type: ignore
+                    if self.definition.key_field_storage_name in record
+                    else record[self.definition.key_name]  # type: ignore
                     for record in record_batch
                 )
         return keys
