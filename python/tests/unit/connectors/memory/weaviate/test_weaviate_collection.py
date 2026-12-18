@@ -4,11 +4,12 @@ from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from weaviate import WeaviateAsyncClient
-from weaviate.classes.config import Configure, DataType, Property
+from weaviate.classes.config import Configure, DataType, Property, Tokenization
 from weaviate.collections.classes.config_vectorizers import VectorDistances
 from weaviate.collections.classes.data import DataObject
 
 from semantic_kernel.connectors.weaviate import WeaviateCollection
+from semantic_kernel.data.vector import VectorStoreCollectionDefinition, VectorStoreField
 from semantic_kernel.exceptions import (
     ServiceInvalidExecutionSettingsError,
     VectorStoreInitializationException,
@@ -226,6 +227,7 @@ async def test_weaviate_collection_ensure_collection_exists(
             Property(
                 name="content",
                 data_type=DataType.TEXT,
+                index_searchable=True,
             )
         ],
         vector_index_config=None,
@@ -236,6 +238,43 @@ async def test_weaviate_collection_ensure_collection_exists(
             )
         ],
     )
+
+
+async def test_weaviate_collection_ensure_collection_exists_maps_index_settings(
+    clear_weaviate_env,
+    mock_async_client,
+) -> None:
+    """Indexed text fields use field tokenization and is_full_text_indexed maps to index_searchable."""
+    definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id"),
+            VectorStoreField("data", name="title", type="str", is_indexed=True),
+            VectorStoreField("data", name="tags", type="list[str]", is_indexed=True),
+            VectorStoreField("data", name="body", type="str", is_full_text_indexed=False),
+            VectorStoreField("data", name="content", type="str", is_indexed=True, is_full_text_indexed=True),
+            VectorStoreField("data", name="notes", type="str"),
+            VectorStoreField("data", name="count", type="int", is_indexed=True),
+        ]
+    )
+    collection = WeaviateCollection(
+        record_type=dict,
+        definition=definition,
+        collection_name="TestCollection",
+        async_client=mock_async_client,
+        env_file_path="fake_env_file_path.env",
+    )
+
+    await collection.ensure_collection_exists()
+
+    properties = mock_async_client.collections.create.call_args.kwargs["properties"]
+    assert properties == [
+        Property(name="title", data_type=DataType.TEXT, index_filterable=True, tokenization=Tokenization.FIELD),
+        Property(name="tags", data_type=DataType.TEXT_ARRAY, index_filterable=True, tokenization=Tokenization.FIELD),
+        Property(name="body", data_type=DataType.TEXT, index_searchable=False),
+        Property(name="content", data_type=DataType.TEXT, index_filterable=True, index_searchable=True),
+        Property(name="notes", data_type=DataType.TEXT),
+        Property(name="count", data_type=DataType.INT, index_filterable=True),
+    ]
 
 
 @pytest.mark.parametrize(

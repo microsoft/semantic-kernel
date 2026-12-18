@@ -9,7 +9,7 @@ from typing import Any, ClassVar, Final, Generic, Self, TypeVar
 
 from pydantic import SecretStr, field_validator, model_validator
 from weaviate import WeaviateAsyncClient, use_async_with_embedded, use_async_with_local, use_async_with_weaviate_cloud
-from weaviate.classes.config import Configure, DataType, Property
+from weaviate.classes.config import Configure, DataType, Property, Tokenization
 from weaviate.classes.init import Auth
 from weaviate.classes.query import Filter, MetadataQuery
 from weaviate.collections.classes.config_named_vectors import _NamedVectorConfigCreate
@@ -599,12 +599,20 @@ class WeaviateCollection(
 
             properties: list[Property] = []
             for field in self.definition.data_fields:
+                data_type = DATATYPE_MAP[field.type_ or "default"]
+                is_text = data_type in (DataType.TEXT, DataType.TEXT_ARRAY)
                 properties.append(
                     Property(
                         name=field.storage_name or field.name,
-                        data_type=DATATYPE_MAP[field.type_ or "default"],
+                        data_type=data_type,
                         index_filterable=field.is_indexed,
-                        index_full_text=field.is_full_text_indexed,
+                        index_searchable=field.is_full_text_indexed if is_text else None,
+                        # Weaviate's default "word" tokenization makes equality filters match on
+                        # word tokens, so indexed text fields that are not full text indexed are
+                        # tokenized as a whole value to make `==` and `!=` filters exact.
+                        tokenization=Tokenization.FIELD
+                        if is_text and field.is_indexed and not field.is_full_text_indexed
+                        else None,
                     )
                 )
 
