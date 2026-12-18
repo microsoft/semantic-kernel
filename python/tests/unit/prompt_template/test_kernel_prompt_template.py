@@ -2,6 +2,7 @@
 
 import pytest
 
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.exceptions.template_engine_exceptions import TemplateRenderException
 from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
@@ -182,3 +183,108 @@ async def test_it_renders_code_error(kernel: Kernel):
     target = create_kernel_prompt_template(template, allow_dangerously_set_content=True)
     with pytest.raises(TemplateRenderException):
         await target.render(kernel, arguments)
+
+
+async def test_input_variable_default_used_when_argument_missing(kernel: Kernel):
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="Hello {{$name}}!",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="name", description="who", default="STRANGER")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    rendered = await template.render(kernel)
+    assert rendered == "Hello STRANGER!"
+
+
+async def test_input_variable_default_does_not_override_argument(kernel: Kernel):
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="Hello {{$name}}!",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="name", description="who", default="STRANGER")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    rendered = await template.render(kernel, KernelArguments(name="World"))
+    assert rendered == "Hello World!"
+
+
+async def test_input_variable_default_follows_exact_name_lookup(kernel: Kernel):
+    # VarBlock.render looks a variable up by its exact key, so a differently cased
+    # argument does not count as supplying it and the default still applies.
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="Hello {{$name}}!",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="name", description="who", default="STRANGER")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    rendered = await template.render(kernel, KernelArguments(NAME="Ada"))
+    assert rendered == "Hello STRANGER!"
+
+
+async def test_input_variable_defaults_do_not_leak_into_reused_arguments(kernel: Kernel):
+    def template_with_default(default: str) -> KernelPromptTemplate:
+        config = PromptTemplateConfig(
+            name="test",
+            description="test",
+            template="Hello {{$name}}!",
+            template_format="semantic-kernel",
+            input_variables=[InputVariable(name="name", description="who", default=default)],
+        )
+        return KernelPromptTemplate(prompt_template_config=config)
+
+    arguments = KernelArguments()
+    assert await template_with_default("STRANGER").render(kernel, arguments) == "Hello STRANGER!"
+    assert await template_with_default("FRIEND").render(kernel, arguments) == "Hello FRIEND!"
+    assert "name" not in arguments
+
+
+async def test_input_variable_default_applies_to_a_variable_named_settings(kernel: Kernel):
+    # "settings" is also the name of the first KernelArguments parameter, so the merged
+    # copy has to be filled through item assignment, not through keyword arguments.
+    seen_settings: list[dict | None] = []
+
+    @kernel_function(name="function")
+    def my_function(arguments: KernelArguments) -> str:
+        seen_settings.append(arguments.execution_settings)
+        return "ok"
+
+    func = KernelFunction.from_method(my_function, "test")
+    assert func is not None
+    kernel.add_function("test", func)
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="{{$settings}} {{test.function}}",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="settings", description="greeting", default="fallback")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    settings = PromptExecutionSettings(service_id="svc")
+    arguments = KernelArguments(settings=settings)
+
+    assert await template.render(kernel, arguments) == "fallback ok"
+    assert seen_settings == [{"svc": settings}]
+    assert "settings" not in arguments
+
+
+async def test_input_variable_default_keeps_the_supplied_arguments(kernel: Kernel):
+    # Only the missing variable comes from its default; everything the caller did supply
+    # still renders, including a value stored under the "settings" key.
+    config = PromptTemplateConfig(
+        name="test",
+        description="test",
+        template="Hello {{$settings}} and {{$name}}!",
+        template_format="semantic-kernel",
+        input_variables=[InputVariable(name="name", description="who", default="STRANGER")],
+    )
+    template = KernelPromptTemplate(prompt_template_config=config)
+    arguments = KernelArguments()
+    arguments["settings"] = "custom"
+
+    assert await template.render(kernel, arguments) == "Hello custom and STRANGER!"
+    assert "name" not in arguments
