@@ -103,6 +103,15 @@ async def test_it_renders_fail(kernel: Kernel):
         await target.render(kernel, KernelArguments())
 
 
+async def test_it_renders_fail_without_arguments_in_log_or_error(kernel: Kernel, caplog):
+    template = "{{ plug-func 'test1'}}"
+    target = create_handlebars_prompt_template(template)
+    with caplog.at_level("ERROR"), pytest.raises(HandlebarsTemplateRenderException) as exc_info:
+        await target.render(kernel, KernelArguments(user_input="secret-argument-value"))
+    assert "secret-argument-value" not in caplog.text
+    assert "secret-argument-value" not in str(exc_info.value)
+
+
 async def test_it_renders_list(kernel: Kernel):
     template = "List: {{#each items}}{{this}}{{/each}}"
     target = create_handlebars_prompt_template(template, allow_dangerously_set_content=True)

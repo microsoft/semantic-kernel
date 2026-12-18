@@ -104,10 +104,7 @@ class HandlebarsPromptTemplate(PromptTemplateBase):
                 helpers=helpers,
             )
         except PybarsError as exc:
-            logger.error(
-                f"Error rendering prompt template: {self.prompt_template_config.template} with arguments: {arguments}"
-            )
+            logger.error(f"Error rendering prompt template: {self.prompt_template_config.template}")
             raise HandlebarsTemplateRenderException(
-                f"Error rendering prompt template: {self.prompt_template_config.template} "
-                f"with arguments: {arguments}: error: {exc}"
+                f"Error rendering prompt template: {self.prompt_template_config.template}: error: {exc}"
             ) from exc
