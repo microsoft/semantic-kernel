@@ -97,8 +97,15 @@ class KernelJsonSchemaBuilder:
                 # so they must not become (required) schema properties.
                 continue
             field_description = None
+            field_is_required = not cls._is_optional(field_type)
             if hasattr(model, "model_fields") and field_name in model.model_fields:
                 field_info = model.model_fields[field_name]
+                is_required = getattr(field_info, "is_required", None)
+                if callable(is_required):
+                    # A field with a default is not required, even when its
+                    # type is not Optional. Structured output still lists
+                    # every property as required, as strict mode demands.
+                    field_is_required = structured_output or bool(is_required())
                 field_description = getattr(field_info, "description", None)
                 if field_description is None:
                     metadata = getattr(field_info, "metadata", None)
@@ -112,7 +119,7 @@ class KernelJsonSchemaBuilder:
                             if isinstance(item, dict) and isinstance(item.get("description"), str):
                                 field_description = item["description"]
                                 break
-            if not cls._is_optional(field_type):
+            if field_is_required:
                 required.append(field_name)
             properties[field_name] = cls.build(field_type, field_description, structured_output)
 
