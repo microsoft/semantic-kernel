@@ -3,7 +3,7 @@
 import sys
 import types
 from enum import Enum
-from typing import Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
+from typing import Annotated, Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
 
 from semantic_kernel.const import PARSED_ANNOTATION_UNION_DELIMITER
 from semantic_kernel.exceptions.function_exceptions import FunctionInvalidParameterConfiguration
@@ -53,6 +53,14 @@ class KernelJsonSchemaBuilder:
         """
         if isinstance(parameter_type, str):
             return cls.build_from_type_name(parameter_type, description)
+        if get_origin(parameter_type) is Annotated:
+            # Annotated[T, ...] only attaches metadata, so the schema is the one of T. This is reached when the
+            # Annotated is nested, e.g. ``Annotated[int, "count"] | None`` or ``list[Annotated[int, "id"]]``.
+            # A string in the metadata is used as the description unless the caller passed one.
+            inner_type, *metadata = get_args(parameter_type)
+            if description is None:
+                description = next((item for item in metadata if isinstance(item, str)), None)
+            return cls.build(inner_type, description, structured_output)
         if isinstance(parameter_type, KernelBaseModel):
             return cls.build_model_schema(parameter_type, description, structured_output)
         if isinstance(parameter_type, type) and issubclass(parameter_type, Enum):
@@ -230,13 +238,22 @@ class KernelJsonSchemaBuilder:
             if len(args) == 2 and type(None) in args:
                 non_none_type = args[0] if args[1] is type(None) else args[1]
                 schema = cls.build(non_none_type, structured_output=structured_output)
-                schema_types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
-                schema["type"] = schema_types if "null" in schema_types else [*schema_types, "null"]
+                if "type" in schema:
+                    schema_types = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+                    schema["type"] = schema_types if "null" in schema_types else [*schema_types, "null"]
+                elif "anyOf" in schema:
+                    # e.g. Optional[Annotated[int | str, "value"]], where the inner union builds an anyOf
+                    if {"type": "null"} not in schema["anyOf"]:
+                        schema["anyOf"] = [*schema["anyOf"], {"type": "null"}]
+                else:
+                    schema = {"anyOf": [schema, {"type": "null"}]}
                 if "enum" in schema and None not in schema["enum"]:
                     schema["enum"] = [*schema["enum"], None]
                 if description:
                     schema["description"] = description
-                if structured_output:
+                # An anyOf wrapper declares no properties of its own, so closing it would reject every object
+                # branch; the branches are already closed by the recursive build.
+                if structured_output and "anyOf" not in schema:
                     schema["additionalProperties"] = False
                 return schema
             schemas = [cls.build(arg, description, structured_output=structured_output) for arg in args]

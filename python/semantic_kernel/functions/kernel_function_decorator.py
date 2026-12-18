@@ -176,7 +176,11 @@ def _parse_parameter(name: str, param: Any, default: Any) -> dict[str, Any]:
                 else:
                     logger.debug(f"Unknown metadata type: {meta}")
         if hasattr(param, "__origin__") and param.__origin__ not in (Union, types.UnionType):
-            ret.update(_parse_parameter(name, param.__origin__, default))
+            parsed_origin = _parse_parameter(name, param.__origin__, default)
+            # e.g. Annotated[Annotated[int, "inner"] | None, "outer"]: the outer description wins
+            if "description" in ret:
+                parsed_origin.pop("description", None)
+            ret.update(parsed_origin)
         if hasattr(param, "__args__"):
             args = []
             for arg in param.__args__:
@@ -195,6 +199,9 @@ def _parse_parameter(name: str, param: Any, default: Any) -> dict[str, Any]:
             else:
                 ret["type_"] = args[0]["type_"]
                 ret["type_object"] = args[0].get("type_object", None)
+                # e.g. Annotated[int, "description"] | None: the description sits on the inner Annotated
+                if "description" not in ret and "description" in args[0]:
+                    ret["description"] = args[0]["description"]
         elif isclass(param):
             ret["type_"] = param.__name__
             ret["type_object"] = param
