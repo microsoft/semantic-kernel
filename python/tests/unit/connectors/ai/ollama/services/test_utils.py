@@ -252,3 +252,13 @@ def test_update_settings_from_function_choice_configuration(choice_type: Functio
         assert settings.extension_data["tools"][0]["function"]["name"] == "mocked_function", (
             "Expected mocked function name in extension_data."
         )
+
+
+def test_format_developer_message():
+    """Developer messages are sent as system messages, since Ollama has no developer role."""
+    message = ChatMessageContent(role=AuthorRole.DEVELOPER, content="This is a developer message.")
+
+    formatted = MESSAGE_CONVERTERS[AuthorRole.DEVELOPER](message)
+
+    assert formatted["role"] == "system"
+    assert formatted["content"] == "This is a developer message."

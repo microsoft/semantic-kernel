@@ -160,6 +160,22 @@ def test_prepare_system_message_for_request(mock_client, bedrock_unit_test_env, 
     assert len(parsed_system_message) == 2
 
 
+@patch.object(boto3, "client", return_value=Mock())
+def test_prepare_settings_for_request_with_developer_message(mock_client, bedrock_unit_test_env) -> None:
+    """Test that developer messages are sent as system prompts"""
+    chat_history = ChatHistory()
+    chat_history.add_developer_message("Developer message")
+    chat_history.add_user_message("User message")
+
+    bedrock_chat_completion = BedrockChatCompletion()
+    prepared_settings = bedrock_chat_completion._prepare_settings_for_request(
+        chat_history, BedrockChatPromptExecutionSettings()
+    )
+
+    assert prepared_settings["system"] == [{"text": "Developer message"}]
+    assert prepared_settings["messages"] == [{"role": "user", "content": [{"text": "User message"}]}]
+
+
 @pytest.mark.parametrize(
     "model_id",
     [

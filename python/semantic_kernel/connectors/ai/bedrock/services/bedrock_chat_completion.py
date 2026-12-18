@@ -49,6 +49,9 @@ if TYPE_CHECKING:
     from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
     from semantic_kernel.contents.chat_history import ChatHistory
 
+# Roles sent in the request's `system` field instead of `messages`. The Converse API has no developer role.
+_SYSTEM_ROLES = (AuthorRole.SYSTEM, AuthorRole.DEVELOPER)
+
 
 class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
     """Amazon Bedrock Chat Completion Service."""
@@ -173,7 +176,7 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
         messages: list[dict[str, Any]] = []
 
         for message in chat_history.messages:
-            if message.role == AuthorRole.SYSTEM:
+            if message.role in _SYSTEM_ROLES:
                 continue
             messages.append(MESSAGE_CONVERTERS[message.role](message))
 
@@ -185,7 +188,7 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
         messages: list[dict[str, Any]] = []
 
         for message in chat_history.messages:
-            if message.role != AuthorRole.SYSTEM:
+            if message.role not in _SYSTEM_ROLES:
                 continue
             messages.append(MESSAGE_CONVERTERS[message.role](message))
 

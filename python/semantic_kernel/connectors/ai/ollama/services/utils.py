@@ -106,6 +106,8 @@ def _format_tool_message(message: ChatMessageContent) -> Message:
 
 MESSAGE_CONVERTERS: dict[AuthorRole, Callable[[ChatMessageContent], Message]] = {
     AuthorRole.SYSTEM: _format_system_message,
+    # Ollama has no developer role, so developer messages are sent as system messages.
+    AuthorRole.DEVELOPER: _format_system_message,
     AuthorRole.USER: _format_user_message,
     AuthorRole.ASSISTANT: _format_assistant_message,
     AuthorRole.TOOL: _format_tool_message,
