@@ -498,6 +498,83 @@ async def test_invoke_stream_with_tool_calls(mock_agent, mock_chat_history, mock
         assert collected_stream_messages[0].role == AuthorRole.ASSISTANT
 
 
+def test_generate_options_includes_truncation_and_include(mock_agent):
+    options = ResponsesAgentThreadActions._generate_options(
+        agent=mock_agent,
+        truncation="auto",
+        include=["file_search_call.results"],
+    )
+
+    assert options["truncation"] == "auto"
+    assert options["include"] == ["file_search_call.results"]
+
+
+async def test_invoke_sends_truncation_and_include(mock_agent, mock_response, mock_chat_history, mock_thread):
+    mock_agent.client = MagicMock()
+    mock_agent.client.responses.create = AsyncMock(return_value=mock_response)
+
+    async for _ in ResponsesAgentThreadActions.invoke(
+        agent=mock_agent,
+        chat_history=mock_chat_history,
+        thread=mock_thread,
+        store_enabled=True,
+        function_choice_behavior=MagicMock(),
+        truncation="auto",
+        include=["file_search_call.results"],
+    ):
+        pass
+
+    create_kwargs = mock_agent.client.responses.create.await_args.kwargs
+    assert create_kwargs["truncation"] == "auto"
+    assert create_kwargs["include"] == ["file_search_call.results"]
+    assert "truncation_message_count" not in create_kwargs
+
+
+async def test_invoke_stream_sends_truncation_and_include(mock_agent, mock_chat_history, mock_thread):
+    mock_stream = MagicMock()
+    mock_stream.__aenter__.return_value = mock_stream
+    mock_stream.__aiter__.return_value = []
+    mock_agent.client = MagicMock()
+    mock_agent.client.responses.create = AsyncMock(return_value=mock_stream)
+
+    async for _ in ResponsesAgentThreadActions.invoke_stream(
+        agent=mock_agent,
+        chat_history=mock_chat_history,
+        thread=mock_thread,
+        store_enabled=True,
+        function_choice_behavior=MagicMock(maximum_auto_invoke_attempts=1),
+        truncation="auto",
+        include=["file_search_call.results"],
+    ):
+        pass
+
+    create_kwargs = mock_agent.client.responses.create.await_args.kwargs
+    assert create_kwargs["stream"] is True
+    assert create_kwargs["truncation"] == "auto"
+    assert create_kwargs["include"] == ["file_search_call.results"]
+    assert "truncation_message_count" not in create_kwargs
+
+
+async def test_invoke_omits_truncation_and_include_when_not_set(
+    mock_agent, mock_response, mock_chat_history, mock_thread
+):
+    mock_agent.client = MagicMock()
+    mock_agent.client.responses.create = AsyncMock(return_value=mock_response)
+
+    async for _ in ResponsesAgentThreadActions.invoke(
+        agent=mock_agent,
+        chat_history=mock_chat_history,
+        thread=mock_thread,
+        store_enabled=True,
+        function_choice_behavior=MagicMock(),
+    ):
+        pass
+
+    create_kwargs = mock_agent.client.responses.create.await_args.kwargs
+    assert "truncation" not in create_kwargs
+    assert "include" not in create_kwargs
+
+
 def test_get_tools(mock_agent, kernel, custom_plugin_class):
     kernel.add_plugin(custom_plugin_class)
     fcb = FunctionChoiceBehavior()
