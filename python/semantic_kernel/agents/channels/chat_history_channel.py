@@ -17,6 +17,7 @@ from semantic_kernel.contents import ChatMessageContent
 from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.contents.function_result_content import FunctionResultContent
+from semantic_kernel.contents.history_reducer.chat_history_reducer_utils import SUMMARY_METADATA_KEY
 from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.text_content import TextContent
@@ -63,7 +64,7 @@ class ChatHistoryChannel(AgentChannel, ChatHistory):
         message_queue: Deque[ChatMessageContent] = deque()
 
         async for response in agent.invoke(
-            messages=self.messages[-1],
+            messages=self.messages[-1] if self.messages else None,
             thread=self.thread,
         ):
             # Capture all messages that have been included in the mutated history.
@@ -110,13 +111,28 @@ class ChatHistoryChannel(AgentChannel, ChatHistory):
             An async iterable of ChatMessageContent.
         """
         message_count = len(self.messages)
+        original_thread_messages = [message async for message in self.thread.get_messages()]
+        original_message_ids = {id(message) for message in original_thread_messages}
+        input_message = self.messages[-1] if self.messages else None
 
         async for response_message in agent.invoke_stream(
-            messages=self.messages[-1],
+            messages=input_message,
             thread=self.thread,
         ):
             if response_message.message.content:
                 yield response_message.message
+
+        if len(self.messages) == message_count:
+            thread_messages = [message async for message in self.thread.get_messages()]
+            # Reducers can replace or shorten the thread during either input or reply insertion.
+            new_messages = [
+                message
+                for message in thread_messages
+                if id(message) not in original_message_ids
+                and message is not input_message
+                and not message.metadata.get(SUMMARY_METADATA_KEY)
+            ]
+            self.messages.extend(new_messages)
 
         for message_index in range(message_count, len(self.messages)):
             messages.append(self.messages[message_index])
