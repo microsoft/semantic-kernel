@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -12,9 +13,11 @@ from pinecone.core.openapi.db_data.models import (
     SearchUsage,
 )
 from pinecone.db_data.index_asyncio import _IndexAsyncio
+from pydantic import BaseModel
 from pytest import fixture, mark, raises
 
 from semantic_kernel.connectors.pinecone import PineconeCollection, PineconeStore
+from semantic_kernel.data.vector import VectorStoreCollectionDefinition, VectorStoreField
 from semantic_kernel.exceptions.vector_store_exceptions import VectorStoreInitializationException
 
 BASE_PATH_ASYNCIO = "pinecone.PineconeAsyncio"
@@ -231,6 +234,136 @@ async def test_upsert_embed(collection):
             records=[{"_id": record["id"], "content": record["content"]}],
             namespace=collection.namespace,
         )
+
+
+@mark.parametrize("model_kind", ["dict", "dataclass", "pydantic"])
+@mark.parametrize("aliased_field", [None, "key", "data", "vector"])
+@mark.parametrize("integrated_embeddings", [False, True])
+async def test_storage_names_round_trip(
+    collection,
+    definition,
+    dataclass_vector_data_model,
+    record_type,
+    model_kind,
+    aliased_field,
+    integrated_embeddings,
+):
+    model_type = {"dict": dict, "dataclass": dataclass_vector_data_model, "pydantic": record_type}[model_kind]
+    collection.record_type = model_type
+    if aliased_field:
+        field = {
+            "key": definition.key_field,
+            "data": definition.data_fields[0],
+            "vector": definition.vector_fields[0],
+        }[aliased_field]
+        field.storage_name = f"stored_{field.name}"
+    if integrated_embeddings:
+        collection.embed_settings = {"model": "test-model"}
+
+    def make_record(key, content, vector):
+        if model_kind == "dict":
+            return {"id": key, "content": content, "vector": vector}
+        return model_type(id=key, content=content, vector=vector)
+
+    records = [
+        make_record("first", "alpha", None if integrated_embeddings else [1.0, 0.0, 0.0, 0.0, 0.0]),
+        make_record("second", "beta", None if integrated_embeddings else [0.0, 1.0, 0.0, 0.0, 0.0]),
+    ]
+
+    stored_records = await collection.serialize(records)
+
+    assert collection.deserialize(stored_records, include_vectors=True) == records
+
+
+@mark.parametrize("model_kind", ["dict", "dataclass", "pydantic"])
+@mark.parametrize("integrated_embeddings", [False, True])
+async def test_storage_names_round_trip_with_overlapping_names(
+    collection,
+    definition,
+    model_kind,
+    integrated_embeddings,
+):
+    @dataclass
+    class DataclassRecord:
+        id: str
+        title: str
+        body: str
+        vector: list[float] | None
+
+    class PydanticRecord(BaseModel):
+        id: str
+        title: str
+        body: str
+        vector: list[float] | None = None
+
+    model_type = {
+        "dict": dict,
+        "dataclass": DataclassRecord,
+        "pydantic": PydanticRecord,
+    }[model_kind]
+    overlap_definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="title", storage_name="body", type="str"),
+            VectorStoreField("data", name="body", storage_name="text", type="str"),
+            VectorStoreField(
+                "vector",
+                name="vector",
+                dimensions=definition.vector_fields[0].dimensions,
+                index_kind=definition.vector_fields[0].index_kind,
+                distance_function=definition.vector_fields[0].distance_function,
+                type="float",
+            ),
+        ]
+    )
+    overlap_collection = collection.model_copy(update={"record_type": model_type, "definition": overlap_definition})
+    if integrated_embeddings:
+        overlap_collection.embed_settings = {"model": "test-model"}
+    record = (
+        {
+            "id": "test_id",
+            "title": "alpha",
+            "body": "beta",
+            "vector": None if integrated_embeddings else [1.0, 0.0, 0.0, 0.0, 0.0],
+        }
+        if model_kind == "dict"
+        else model_type(
+            id="test_id",
+            title="alpha",
+            body="beta",
+            vector=None if integrated_embeddings else [1.0, 0.0, 0.0, 0.0, 0.0],
+        )
+    )
+
+    stored = (await overlap_collection.serialize(record))[0]
+
+    if integrated_embeddings:
+        assert stored == {"_id": "test_id", "body": "alpha", "text": "beta"}
+    else:
+        assert stored.metadata == {"body": "alpha", "text": "beta"}
+        assert stored.values == [1.0, 0.0, 0.0, 0.0, 0.0]
+    assert overlap_collection.deserialize(stored, include_vectors=True) == record
+
+
+async def test_grpc_storage_names_are_normalized(collection, definition):
+    definition.key_field.storage_name = "stored_id"
+    definition.data_fields[0].storage_name = "stored_content"
+    definition.vector_fields[0].storage_name = "stored_vector"
+
+    class FakePineconeGRPC:
+        pass
+
+    with patch("semantic_kernel.connectors.pinecone.PineconeGRPC", FakePineconeGRPC):
+        grpc_collection = collection.model_copy(update={"client": FakePineconeGRPC()})
+        stored = grpc_collection._record_to_pinecone_vector({
+            "stored_id": "test_id",
+            "stored_content": "test_content",
+            "stored_vector": [1.0, 0.0, 0.0, 0.0, 0.0],
+        })
+
+    assert stored.id == "test_id"
+    assert stored.values == [1.0, 0.0, 0.0, 0.0, 0.0]
+    assert stored.metadata == {"stored_content": "test_content"}
 
 
 async def test_get(collection):
