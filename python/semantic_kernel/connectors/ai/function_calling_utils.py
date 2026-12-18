@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
@@ -39,22 +39,94 @@ def update_settings_from_function_call_configuration(
         ]
 
 
+def _rewrite_def_refs(node: Any, old_name: str, new_name: str) -> None:
+    """Rewrite "#/$defs/<old_name>" references to "#/$defs/<new_name>" in place."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref" and value == f"#/$defs/{old_name}":
+                node[key] = f"#/$defs/{new_name}"
+            else:
+                _rewrite_def_refs(value, old_name, new_name)
+    elif isinstance(node, list):
+        for item in node:
+            _rewrite_def_refs(item, old_name, new_name)
+
+
+def collect_parameter_schemas(
+    schemas: Iterable[tuple[str | None, dict[str, Any] | None]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Collect parameter schemas into a properties mapping, hoisting $defs.
+
+    Each parameter's schema is built independently by KernelJsonSchemaBuilder, so a
+    self-referential model carries its $defs inside its own schema. A $ref such as
+    "#/$defs/TreeNode" resolves from the root of the enclosing "parameters" object,
+    so leaving $defs nested under properties.<name> makes the ref dangle. This
+    helper lifts every parameter's $defs up to a single shared mapping, which the
+    caller attaches to the parameters root.
+
+    If two parameters define the same $defs name for different schemas (e.g. two
+    classes with the same __qualname__ from different modules), the later one is
+    renamed with a numeric suffix and its $refs are rewritten to match. Identical
+    definitions under the same name are merged. Parameter schemas are deep-copied,
+    so the metadata's schema_data is never mutated.
+
+    Args:
+        schemas: (parameter name, schema) pairs; pairs with a None name or schema
+            are skipped.
+
+    Returns:
+        A (properties, defs) tuple: the properties mapping with $defs removed from
+        each parameter schema, and the merged $defs mapping to attach to the
+        parameters root.
+    """
+    properties: dict[str, Any] = {}
+    defs: dict[str, Any] = {}
+    for name, schema in schemas:
+        if name is None or schema is None:
+            continue
+        schema = deepcopy(schema)
+        param_defs = schema.get("$defs")
+        if isinstance(param_defs, dict):
+            renamed = True
+            while renamed:
+                renamed = False
+                for def_name in list(param_defs):
+                    if def_name in defs and defs[def_name] != param_defs[def_name]:
+                        taken = set(defs) | (set(param_defs) - {def_name})
+                        new_name = def_name
+                        suffix = 2
+                        while new_name in taken:
+                            new_name = f"{def_name}{suffix}"
+                            suffix += 1
+                        _rewrite_def_refs(schema, def_name, new_name)
+                        param_defs[new_name] = param_defs.pop(def_name)
+                        renamed = True
+            defs.update(param_defs)
+            schema.pop("$defs", None)
+        properties[name] = schema
+    return properties, defs
+
+
 def kernel_function_metadata_to_function_call_format(
     metadata: "KernelFunctionMetadata",
 ) -> dict[str, Any]:
     """Convert the kernel function metadata to function calling format."""
+    properties, defs = collect_parameter_schemas(
+        (param.name, param.schema_data) for param in metadata.parameters if param.include_in_function_choices
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
+    }
+    if defs:
+        parameters["$defs"] = defs
     return {
         "type": "function",
         "function": {
             "name": metadata.fully_qualified_name,
             "description": metadata.description or "",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    param.name: param.schema_data for param in metadata.parameters if param.include_in_function_choices
-                },
-                "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
-            },
+            "parameters": parameters,
         },
     }
 
@@ -63,17 +135,21 @@ def kernel_function_metadata_to_response_function_call_format(
     metadata: "KernelFunctionMetadata",
 ) -> dict[str, Any]:
     """Convert the kernel function metadata to function calling format."""
+    properties, defs = collect_parameter_schemas(
+        (param.name, param.schema_data) for param in metadata.parameters if param.include_in_function_choices
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
+    }
+    if defs:
+        parameters["$defs"] = defs
     return {
         "type": "function",
         "name": metadata.fully_qualified_name,
         "description": metadata.description or "",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                param.name: param.schema_data for param in metadata.parameters if param.include_in_function_choices
-            },
-            "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
-        },
+        "parameters": parameters,
     }
 
 

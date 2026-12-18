@@ -45,7 +45,10 @@ from openai.types.realtime import (
 from pydantic import Field, PrivateAttr
 
 from semantic_kernel.connectors.ai.function_call_choice_configuration import FunctionCallChoiceConfiguration
-from semantic_kernel.connectors.ai.function_calling_utils import prepare_settings_for_function_calling
+from semantic_kernel.connectors.ai.function_calling_utils import (
+    collect_parameter_schemas,
+    prepare_settings_for_function_calling,
+)
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.connectors.ai.open_ai.prompt_execution_settings.open_ai_realtime_execution_settings import (
     OpenAIRealtimeExecutionSettings,
@@ -126,17 +129,21 @@ def kernel_function_metadata_to_function_call_format(
 
     TLDR: there is no "function" key, and the function details are at the same level as "type".
     """
+    properties, defs = collect_parameter_schemas(
+        (param.name, param.schema_data) for param in metadata.parameters if param.include_in_function_choices
+    )
+    parameters: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
+    }
+    if defs:
+        parameters["$defs"] = defs
     return {
         "type": "function",
         "name": metadata.fully_qualified_name,
         "description": metadata.description or "",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                param.name: param.schema_data for param in metadata.parameters if param.include_in_function_choices
-            },
-            "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
-        },
+        "parameters": parameters,
     }
 
 

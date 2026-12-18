@@ -1,6 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import json
+import sys
+import types
 from enum import Enum
 from typing import Annotated, Any, ClassVar, Literal, Optional, Union
 from unittest.mock import Mock
@@ -418,6 +420,34 @@ class Items(KernelBaseModel):
     resource: Annotated[int, "Number of turns required for the item"]
 
 
+class Category(KernelBaseModel):
+    name: str
+    parent: Optional["Category"] = None
+
+
+class TreeNode(KernelBaseModel):
+    value: int
+    children: list["TreeNode"]
+
+
+class Author(KernelBaseModel):
+    name: str
+    books: list["Book"]
+
+
+class Book(KernelBaseModel):
+    title: str
+    author: Optional["Author"] = None
+
+
+class Wrapper(KernelBaseModel):
+    inner: "Inner"
+
+
+class Inner(KernelBaseModel):
+    value: int
+
+
 def test_build_complex_type_list():
     schema = KernelJsonSchemaBuilder.build(list[Items])
     assert schema is not None
@@ -668,3 +698,188 @@ def test_build_model_with_literal_fields():
         },
         "required": ["level"],
     }
+
+
+def test_build_with_simple_forward_reference():
+    """A forward reference to a type defined later in the same module, with no cycle back
+    to the referencing model, should resolve and inline normally with no $defs/$ref.
+    """
+    schema = KernelJsonSchemaBuilder.build(Wrapper)
+    assert schema == {
+        "type": "object",
+        "properties": {
+            "inner": {
+                "type": "object",
+                "properties": {"value": {"type": "integer"}},
+                "required": ["value"],
+            },
+        },
+        "required": ["inner"],
+    }
+
+
+def test_build_with_self_referential_model_does_not_recurse_infinitely():
+    """A self-referential model (e.g. a tree node with an optional parent) used to raise
+    RecursionError. It should now resolve to a $ref/$defs pair instead.
+    """
+    schema = KernelJsonSchemaBuilder.build(Category)
+    assert schema == {
+        "$ref": "#/$defs/Category",
+        "$defs": {
+            "Category": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "parent": {
+                        "anyOf": [
+                            {"$ref": "#/$defs/Category"},
+                            {"type": "null"},
+                        ]
+                    },
+                },
+                "required": ["name"],
+            }
+        },
+    }
+
+
+def test_build_with_self_referential_model_via_list():
+    """Same as above, but the cycle runs through a list (e.g. a tree's children), not Optional."""
+    schema = KernelJsonSchemaBuilder.build(TreeNode)
+    assert schema == {
+        "$ref": "#/$defs/TreeNode",
+        "$defs": {
+            "TreeNode": {
+                "type": "object",
+                "properties": {
+                    "value": {"type": "integer"},
+                    "children": {
+                        "type": "array",
+                        "items": {"$ref": "#/$defs/TreeNode"},
+                    },
+                },
+                "required": ["value", "children"],
+            }
+        },
+    }
+
+
+def test_build_with_mutually_referential_models():
+    """Two models that reference each other (A -> B -> A) should also resolve via $defs/$ref
+    instead of recursing infinitely, even though neither is directly self-referential.
+    """
+    schema = KernelJsonSchemaBuilder.build(Author)
+    assert schema == {
+        "$ref": "#/$defs/Author",
+        "$defs": {
+            "Author": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "books": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "author": {
+                                    "anyOf": [
+                                        {"$ref": "#/$defs/Author"},
+                                        {"type": "null"},
+                                    ]
+                                },
+                            },
+                            "required": ["title"],
+                        },
+                    },
+                },
+                "required": ["name", "books"],
+            }
+        },
+    }
+
+
+def test_build_with_self_referential_model_structured_output():
+    """structured_output=True must not place "additionalProperties" on the "anyOf" wrapper
+    used for a nullable $ref, since that is not a valid sibling of "anyOf".
+    """
+    schema = KernelJsonSchemaBuilder.build(Category, structured_output=True)
+    parent_schema = schema["$defs"]["Category"]["properties"]["parent"]
+    assert "anyOf" in parent_schema
+    assert "additionalProperties" not in parent_schema
+    assert schema["$defs"]["Category"]["additionalProperties"] is False
+
+
+def _collect_refs(node: Any) -> list[str]:
+    refs: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                refs.append(value)
+            else:
+                refs.extend(_collect_refs(value))
+    elif isinstance(node, list):
+        for item in node:
+            refs.extend(_collect_refs(item))
+    return refs
+
+
+def _assert_all_refs_resolve(schema: dict[str, Any]) -> None:
+    """Every $ref in the schema must point at a $defs entry in the same schema."""
+    defs = schema.get("$defs", {})
+    for ref in _collect_refs(schema):
+        assert ref.startswith("#/$defs/")
+        assert ref.removeprefix("#/$defs/") in defs
+
+
+def test_build_with_same_named_models_from_different_modules():
+    """Two classes with the same __qualname__ from different packages must get distinct
+    $defs keys, or one silently overwrites the other and every $ref points at the wrong
+    schema.
+    """
+    pkg_a = types.ModuleType("pkg_a")
+    pkg_b = types.ModuleType("pkg_b")
+    sys.modules["pkg_a"] = pkg_a
+    sys.modules["pkg_b"] = pkg_b
+    try:
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Node(KernelBaseModel):\n    alpha: str\n    next: Optional['Node'] = None\n",
+            pkg_a.__dict__,
+        )
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Node(KernelBaseModel):\n    beta: str\n    next: Optional['Node'] = None\n",
+            pkg_b.__dict__,
+        )
+
+        class Both(KernelBaseModel):
+            a: pkg_a.Node
+            b: pkg_b.Node
+
+        schema = KernelJsonSchemaBuilder.build(Both)
+    finally:
+        del sys.modules["pkg_a"]
+        del sys.modules["pkg_b"]
+
+    assert set(schema["$defs"]) == {"Node", "Node2"}
+    assert schema["properties"]["a"] == {"$ref": "#/$defs/Node"}
+    assert schema["properties"]["b"] == {"$ref": "#/$defs/Node2"}
+    assert set(schema["$defs"]["Node"]["properties"]) == {"alpha", "next"}
+    assert set(schema["$defs"]["Node2"]["properties"]) == {"beta", "next"}
+    _assert_all_refs_resolve(schema)
+
+
+def test_build_with_self_referential_model_structured_output_inlines_root():
+    """With structured_output=True, a self-referential root model must inline its
+    definition at the root (some structured-output APIs require an object at the
+    root) instead of returning a bare $ref, while keeping $defs for the nested
+    references.
+    """
+    schema = KernelJsonSchemaBuilder.build(TreeNode, structured_output=True)
+    assert schema["type"] == "object"
+    assert schema["properties"] == schema["$defs"]["TreeNode"]["properties"]
+    assert schema["additionalProperties"] is False
+    assert schema["$defs"]["TreeNode"]["type"] == "object"
+    assert schema["properties"]["children"]["items"] == {"$ref": "#/$defs/TreeNode"}
+    _assert_all_refs_resolve(schema)

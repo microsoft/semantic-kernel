@@ -1,16 +1,21 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import datetime
+import sys
+import types
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
 from pydantic import Field
 
 from semantic_kernel.connectors.ai.function_calling_utils import (
     kernel_function_metadata_to_function_call_format,
+    kernel_function_metadata_to_response_function_call_format,
 )
 from semantic_kernel.functions.kernel_function_decorator import kernel_function
+from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMetadata
+from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterMetadata
 from semantic_kernel.kernel import Kernel
 from semantic_kernel.kernel_pydantic import KernelBaseModel
 
@@ -116,6 +121,25 @@ class EnumPlugin:
         return value.value
 
 
+class TreeNode(KernelBaseModel):
+    value: int
+    children: list["TreeNode"]
+
+
+class Doc(KernelBaseModel):
+    root: TreeNode
+
+
+class TreePlugin:
+    @kernel_function(name="save", description="Save a tree.")
+    def save(self, tree: Annotated[TreeNode, "The tree to save."]) -> str:
+        return "saved"
+
+    @kernel_function(name="save_doc", description="Save a doc.")
+    def save_doc(self, doc: Annotated[Doc, "The doc to save."]) -> str:
+        return "saved"
+
+
 @pytest.fixture
 def setup_kernel():
     kernel = Kernel()
@@ -129,6 +153,7 @@ def setup_kernel():
         "UnionPluginLegacy": UnionTypePluginLegacySyntax(),
         "EnumPlugin": EnumPlugin(),
         "DateTimePlugin": DateTimePlugin(),
+        "TreePlugin": TreePlugin(),
     })
     return kernel
 
@@ -440,3 +465,181 @@ def test_datetime_parameter(setup_kernel):
     }
 
     assert complex_schema == expected_schema
+
+
+def _collect_refs(node: Any) -> list[str]:
+    refs: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                refs.append(value)
+            else:
+                refs.extend(_collect_refs(value))
+    elif isinstance(node, list):
+        for item in node:
+            refs.extend(_collect_refs(item))
+    return refs
+
+
+def _assert_all_refs_resolve(parameters: dict[str, Any]) -> None:
+    """Every $ref in the parameters object must point at a $defs entry in the same object."""
+    defs = parameters.get("$defs", {})
+    for ref in _collect_refs(parameters):
+        assert ref.startswith("#/$defs/")
+        assert ref.removeprefix("#/$defs/") in defs
+
+
+def test_function_call_format_hoists_defs_for_self_referential_model(setup_kernel):
+    """A self-referential parameter's $defs must be hoisted to the parameters root,
+    or its $ref dangles: it resolves from the parameters root, where no $defs exists.
+    """
+    kernel = setup_kernel
+
+    func_metadata = kernel.get_list_of_function_metadata_filters(filters={"included_plugins": ["TreePlugin"]})
+    func_metadata = [m for m in func_metadata if m.name == "save"]
+
+    tool = kernel_function_metadata_to_function_call_format(func_metadata[0])
+    parameters = tool["function"]["parameters"]
+
+    assert "TreeNode" in parameters["$defs"]
+    assert "$defs" not in parameters["properties"]["tree"]
+    assert parameters["properties"]["tree"] == {"$ref": "#/$defs/TreeNode"}
+    _assert_all_refs_resolve(parameters)
+
+
+def test_function_call_format_hoists_defs_when_cycle_is_one_level_down(setup_kernel):
+    """Same as above, but the cycle sits one level down (Doc.root is a TreeNode)."""
+    kernel = setup_kernel
+
+    func_metadata = kernel.get_list_of_function_metadata_filters(filters={"included_plugins": ["TreePlugin"]})
+    func_metadata = [m for m in func_metadata if m.name == "save_doc"]
+
+    tool = kernel_function_metadata_to_function_call_format(func_metadata[0])
+    parameters = tool["function"]["parameters"]
+
+    assert "TreeNode" in parameters["$defs"]
+    assert "$defs" not in parameters["properties"]["doc"]
+    assert parameters["properties"]["doc"]["properties"]["root"] == {"$ref": "#/$defs/TreeNode"}
+    _assert_all_refs_resolve(parameters)
+
+
+def test_response_function_call_format_hoists_defs_for_self_referential_model(setup_kernel):
+    """The Responses-API formatter builds the same parameters shape, so it needs the
+    same hoisting.
+    """
+    kernel = setup_kernel
+
+    func_metadata = kernel.get_list_of_function_metadata_filters(filters={"included_plugins": ["TreePlugin"]})
+    func_metadata = [m for m in func_metadata if m.name == "save"]
+
+    tool = kernel_function_metadata_to_response_function_call_format(func_metadata[0])
+    parameters = tool["parameters"]
+
+    assert "TreeNode" in parameters["$defs"]
+    assert "$defs" not in parameters["properties"]["tree"]
+    assert parameters["properties"]["tree"] == {"$ref": "#/$defs/TreeNode"}
+    _assert_all_refs_resolve(parameters)
+
+
+def test_function_call_format_renames_colliding_defs_across_parameters():
+    """Two parameters using different classes with the same __qualname__ must not
+    overwrite each other's $defs when hoisted: the later one is renamed and its
+    $refs rewritten.
+    """
+    pkg_a = types.ModuleType("pkg_a")
+    pkg_b = types.ModuleType("pkg_b")
+    sys.modules["pkg_a"] = pkg_a
+    sys.modules["pkg_b"] = pkg_b
+    try:
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Node(KernelBaseModel):\n    alpha: str\n    next: Optional['Node'] = None\n",
+            pkg_a.__dict__,
+        )
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Node(KernelBaseModel):\n    beta: str\n    next: Optional['Node'] = None\n",
+            pkg_b.__dict__,
+        )
+        metadata = KernelFunctionMetadata(
+            name="compare",
+            description="Compare two nodes.",
+            is_prompt=False,
+            parameters=[
+                KernelParameterMetadata(name="a", type_object=pkg_a.Node, is_required=True),
+                KernelParameterMetadata(name="b", type_object=pkg_b.Node, is_required=True),
+            ],
+        )
+    finally:
+        del sys.modules["pkg_a"]
+        del sys.modules["pkg_b"]
+
+    tool = kernel_function_metadata_to_function_call_format(metadata)
+    parameters = tool["function"]["parameters"]
+
+    assert set(parameters["$defs"]) == {"Node", "Node2"}
+    assert parameters["properties"]["a"] == {"$ref": "#/$defs/Node"}
+    assert parameters["properties"]["b"] == {"$ref": "#/$defs/Node2"}
+    assert set(parameters["$defs"]["Node"]["properties"]) == {"alpha", "next"}
+    assert set(parameters["$defs"]["Node2"]["properties"]) == {"beta", "next"}
+    _assert_all_refs_resolve(parameters)
+
+
+def test_function_call_format_renames_mutually_recursive_colliding_defs_across_parameters():
+    """Mutually recursive same-named classes across two modules must both be renamed
+    when rewriting one definition causes a previously identical sibling definition to
+    diverge.
+    """
+    pkg_x = types.ModuleType("pkg_x")
+    pkg_y = types.ModuleType("pkg_y")
+    sys.modules["pkg_x"] = pkg_x
+    sys.modules["pkg_y"] = pkg_y
+    try:
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Tag(KernelBaseModel):\n"
+            "    owner: Optional['Tree'] = None\n"
+            "    sub: Optional['Tag'] = None\n\n"
+            "class Tree(KernelBaseModel):\n"
+            "    tag: Optional['Tag'] = None\n"
+            "    alpha: int\n"
+            "    kids: list['Tree']\n",
+            pkg_x.__dict__,
+        )
+        exec(
+            "from typing import Optional\nfrom semantic_kernel.kernel_pydantic import KernelBaseModel\n\n"
+            "class Tag(KernelBaseModel):\n"
+            "    owner: Optional['Tree'] = None\n"
+            "    sub: Optional['Tag'] = None\n\n"
+            "class Tree(KernelBaseModel):\n"
+            "    tag: Optional['Tag'] = None\n"
+            "    beta: int\n"
+            "    kids: list['Tree']\n",
+            pkg_y.__dict__,
+        )
+        metadata = KernelFunctionMetadata(
+            name="two_trees",
+            description="Compare two tagged trees.",
+            is_prompt=False,
+            parameters=[
+                KernelParameterMetadata(name="a", type_object=pkg_x.Tree, is_required=True),
+                KernelParameterMetadata(name="b", type_object=pkg_y.Tree, is_required=True),
+            ],
+        )
+    finally:
+        del sys.modules["pkg_x"]
+        del sys.modules["pkg_y"]
+
+    tool = kernel_function_metadata_to_function_call_format(metadata)
+    parameters = tool["function"]["parameters"]
+
+    assert set(parameters["$defs"]) == {"Tag", "Tag2", "Tree", "Tree2"}
+    assert parameters["properties"]["a"] == {"$ref": "#/$defs/Tree"}
+    assert parameters["properties"]["b"] == {"$ref": "#/$defs/Tree2"}
+    assert set(parameters["$defs"]["Tree"]["properties"]) == {"tag", "alpha", "kids"}
+    assert set(parameters["$defs"]["Tree2"]["properties"]) == {"tag", "beta", "kids"}
+    assert "#/$defs/Tree" in _collect_refs(parameters["$defs"]["Tag"])
+    assert "#/$defs/Tree2" not in _collect_refs(parameters["$defs"]["Tag"])
+    assert "#/$defs/Tree2" in _collect_refs(parameters["$defs"]["Tag2"])
+    assert "#/$defs/Tree" not in _collect_refs(parameters["$defs"]["Tag2"])
+    _assert_all_refs_resolve(parameters)

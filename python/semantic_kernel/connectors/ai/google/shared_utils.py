@@ -108,6 +108,12 @@ def _sanitize_node(node: dict[str, Any]) -> dict[str, Any]:
     if isinstance(items, dict):
         node["items"] = _sanitize_node(items)
 
+    definitions = node.get("$defs")
+    if isinstance(definitions, dict):
+        for def_name, def_schema in definitions.items():
+            if isinstance(def_schema, dict):
+                definitions[def_name] = _sanitize_node(def_schema)
+
     return node
 
 

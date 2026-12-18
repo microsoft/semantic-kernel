@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from semantic_kernel.connectors.ai.function_calling_utils import collect_parameter_schemas
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
@@ -146,12 +147,18 @@ def update_settings_from_function_call_configuration(
 
 def kernel_function_metadata_to_function_call_format(metadata: KernelFunctionMetadata) -> dict[str, Any]:
     """Convert the kernel function metadata to function calling format."""
+    properties, defs = collect_parameter_schemas(
+        (p.name, p.schema_data) for p in metadata.parameters if p.include_in_function_choices
+    )
+    input_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
+    }
+    if defs:
+        input_schema["$defs"] = defs
     return {
         "name": metadata.fully_qualified_name,
         "description": metadata.description or "",
-        "input_schema": {
-            "type": "object",
-            "properties": {p.name: p.schema_data for p in metadata.parameters if p.include_in_function_choices},
-            "required": [p.name for p in metadata.parameters if p.is_required and p.include_in_function_choices],
-        },
+        "input_schema": input_schema,
     }
