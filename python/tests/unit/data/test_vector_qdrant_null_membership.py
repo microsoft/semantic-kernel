@@ -71,3 +71,13 @@ def test_qdrant_not_in_only_none(collection: QdrantCollection) -> None:
 def test_qdrant_in_without_none_unchanged(collection: QdrantCollection) -> None:
     parsed = collection._build_filter("lambda x: x.tenant in ['a', 'b']")
     assert parsed == FieldCondition(key="tenant", match=MatchAny(any=["a", "b"]))
+
+
+def test_qdrant_in_empty_list_matches_nothing(collection: QdrantCollection) -> None:
+    parsed = collection._build_filter("lambda x: x.tenant in []")
+    assert parsed == FieldCondition(key="tenant", match=MatchAny(any=[]))
+
+
+def test_qdrant_not_in_empty_list_excludes_nothing(collection: QdrantCollection) -> None:
+    parsed = collection._build_filter("lambda x: x.tenant not in []")
+    assert parsed == Filter(must_not=[FieldCondition(key="tenant", match=MatchAny(any=[]))])

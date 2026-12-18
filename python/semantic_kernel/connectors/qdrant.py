@@ -394,7 +394,7 @@ class QdrantCollection(
                         non_null = [value for value in values if value is not None]
                         has_null = len(non_null) != len(values)
                         conditions = []
-                        if non_null:
+                        if non_null or not has_null:
                             conditions.append(FieldCondition(key=left, match=MatchAny(any=non_null)))
                         if has_null:
                             conditions.append(IsNullCondition(is_null=PayloadField(key=left)))
