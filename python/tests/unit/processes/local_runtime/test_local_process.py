@@ -404,3 +404,38 @@ def mock_process_with_steps(mock_process, mock_kernel, build_model):
 
     local_process.steps = [step_1, step_2]
     return local_process
+
+
+class _RelayStep(KernelProcessStep):
+    @kernel_function
+    async def pass_on(self, value: str) -> str:
+        return value
+
+
+class _AddWithResetStep(KernelProcessStep):
+    calls: list[tuple] = []
+
+    @kernel_function
+    async def reset(self) -> str:
+        type(self).calls.append(("reset",))
+        return "reset"
+
+    @kernel_function
+    async def add(self, a: str, b: str) -> str:
+        type(self).calls.append(("add", a, b))
+        return f"{a}{b}"
+
+
+async def test_process_waits_for_partial_inputs_when_step_also_has_no_input_function():
+    """Fan-in to add(a,b) succeeds even when the same step also has a no-input reset()."""
+    _AddWithResetStep.calls = []
+    builder = ProcessBuilder(name="fan_in")
+    relay = builder.add_step(_RelayStep)
+    step = builder.add_step(_AddWithResetStep)
+    builder.on_input_event("go").send_event_to(step, function_name="add", parameter_name="a")
+    builder.on_input_event("go").send_event_to(relay, function_name="pass_on", parameter_name="value")
+    relay.on_function_result("pass_on").send_event_to(step, function_name="add", parameter_name="b")
+
+    await start(process=builder.build(), kernel=Kernel(), initial_event=KernelProcessEvent(id="go", data="x"))
+
+    assert _AddWithResetStep.calls == [("add", "x", "x")]
