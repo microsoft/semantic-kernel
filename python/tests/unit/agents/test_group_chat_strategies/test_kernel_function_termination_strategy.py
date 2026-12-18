@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from semantic_kernel.agents.strategies import KernelFunctionTerminationStrategy
+from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
@@ -150,3 +151,24 @@ async def test_should_agent_terminate_default_result_parser_false():
 
     assert result is False
     mock_function.invoke.assert_awaited_once()
+
+
+async def test_should_agent_terminate_accepts_explicit_settings():
+    agent = MockAgent(id="test-agent-id")
+    mock_function = AsyncMock(spec=KernelFunction)
+    mock_function.invoke.return_value = MagicMock(value=True)
+    explicit_settings = {"router": PromptExecutionSettings(service_id="router")}
+    arguments = KernelArguments(settings=PromptExecutionSettings(service_id="default"))
+    arguments["settings"] = explicit_settings
+    strategy = KernelFunctionTerminationStrategy(
+        agents=[agent],
+        function=mock_function,
+        kernel=MagicMock(spec=Kernel),
+        arguments=arguments,
+        result_parser=lambda result: result.value,
+    )
+
+    assert await strategy.should_agent_terminate(agent, []) is True
+    invoked_arguments = mock_function.invoke.await_args.kwargs["arguments"]
+    assert invoked_arguments.execution_settings == explicit_settings
+    assert arguments["settings"] is explicit_settings

@@ -68,17 +68,13 @@ class KernelFunctionTerminationStrategy(TerminationStrategy):
             self.history_variable_name: messages,
         }
 
-        extracted_settings = {key: setting.model_dump() for key, setting in execution_settings.items()}
-
         combined_arguments = {
             **original_arguments,
-            **extracted_settings,
             **{k: v for k, v in filtered_arguments.items()},
         }
 
-        arguments = KernelArguments(
-            **combined_arguments,
-        )
+        combined_arguments.setdefault("settings", execution_settings.copy())
+        arguments = KernelArguments(**combined_arguments)
 
         logger.info(f"should_agent_terminate, function invoking: `{self.function.fully_qualified_name}`")
 
