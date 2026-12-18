@@ -172,6 +172,24 @@ def test_build_model_schema_uses_pydantic_description_with_constraints():
     json.dumps(schema)
 
 
+class PydanticModelWithDefaultField(KernelBaseModel):
+    name: str
+    retries: int = 3
+
+
+def test_build_model_schema_default_field_is_not_required():
+    schema = KernelJsonSchemaBuilder.build(PydanticModelWithDefaultField)
+
+    assert schema["required"] == ["name"]
+
+
+def test_build_model_schema_default_field_is_required_for_structured_output():
+    # Strict structured output requires every property to be listed.
+    schema = KernelJsonSchemaBuilder.build(PydanticModelWithDefaultField, structured_output=True)
+
+    assert schema["required"] == ["name", "retries"]
+
+
 def test_build_model_schema_uses_annotated_metadata_description():
     schema = KernelJsonSchemaBuilder.build_model_schema(PydanticModelWithAnnotatedDescription)
 
