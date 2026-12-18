@@ -186,5 +186,5 @@ def llama_template(history: ChatHistory) -> str:
     llama_input = ""
     for message in history.messages:
         llama_input += f"<|start_header_id|>{message.role.value}<|end_header_id|>\n\n{message.content}<|eot_id|>"
-    llama_input += "<|start_header_id|>assistant<|end_header_id|>"
+    llama_input += "<|start_header_id|>assistant<|end_header_id|>\n\n"
     return llama_input
