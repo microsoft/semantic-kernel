@@ -185,12 +185,21 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                 **settings_dict,
             )
 
+        # Keeps the index of each tool call by its ID for the whole stream, per choice, so later deltas for the
+        # same call get the same index even when the service leaves the index out.
+        tool_call_indexes: dict[int, dict[str | int, int]] = {}
         async for chunk in response:
             if len(chunk.choices) == 0:
                 continue
             chunk_metadata = self._get_metadata_from_response(chunk)
             yield [
-                self._create_streaming_chat_message_content(chunk, choice, chunk_metadata, function_invoke_attempt)
+                self._create_streaming_chat_message_content(
+                    chunk,
+                    choice,
+                    chunk_metadata,
+                    function_invoke_attempt,
+                    tool_call_indexes.setdefault(choice.index, {}),
+                )
                 for choice in chunk.choices
             ]
 
@@ -326,6 +335,7 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
         choice: StreamingChatChoiceUpdate,
         metadata: dict[str, Any],
         function_invoke_attempt: int,
+        tool_call_indexes: dict[str | int, int] | None = None,
     ) -> StreamingChatMessageContent:
         """Create a streaming chat message content object.
 
@@ -334,6 +344,9 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
             choice: The choice from the response.
             metadata: The metadata from the response.
             function_invoke_attempt: The function invoke attempt.
+            tool_call_indexes: The index of each tool call seen so far in the stream for this choice,
+                by tool call ID (or by index for a call seen without an ID), with the most recent call last.
+                Updated in place.
 
         Returns:
             A streaming chat message content object.
@@ -349,12 +362,32 @@ class AzureAIInferenceChatCompletion(ChatCompletionClientBase, AzureAIInferenceB
                 )
             )
         if choice.delta.tool_calls:
-            for tool_call in choice.delta.tool_calls:
+            if tool_call_indexes is None:
+                tool_call_indexes = {}
+            for idx, tool_call in enumerate(choice.delta.tool_calls):
                 if isinstance(tool_call, StreamingChatResponseToolCallUpdate):
+                    # The SDK model has no index field, but the service sends one for each tool call.
+                    index = tool_call.get("index")
+                    if index is None and tool_call.id in tool_call_indexes:
+                        index = tool_call_indexes[tool_call.id]
+                    elif index is None and tool_call.id:
+                        index = max(tool_call_indexes.values(), default=-1) + 1
+                    elif index is None and tool_call_indexes:
+                        # A delta without an ID or an index continues the most recent call.
+                        index = next(reversed(tool_call_indexes.values()))
+                    elif index is None:
+                        index = idx
+                    # Move the call to the end so the most recent call is always last. A delta with only an
+                    # index is matched to the call that has that index.
+                    key: str | int = tool_call.id or next(
+                        (k for k, v in tool_call_indexes.items() if v == index), index
+                    )
+                    tool_call_indexes.pop(key, None)
+                    tool_call_indexes[key] = index
                     items.append(
                         FunctionCallContent(
                             id=tool_call.id,
-                            index=choice.index,
+                            index=index,
                             name=tool_call.function.name,
                             arguments=tool_call.function.arguments,
                         )
