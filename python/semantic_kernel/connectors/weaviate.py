@@ -6,6 +6,7 @@ import logging
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, Final, Generic, Self, TypeVar
+from uuid import UUID
 
 from pydantic import SecretStr, field_validator, model_validator
 from weaviate import WeaviateAsyncClient, use_async_with_embedded, use_async_with_local, use_async_with_weaviate_cloud
@@ -537,7 +538,13 @@ class WeaviateCollection(
                 for field in self.definition.data_fields
                 if (field.storage_name or field.name) in record.properties
             }
-            key = {self.definition.key_field.name: record.uuid}
+            # The Weaviate client returns the object id as a uuid.UUID, while the
+            # key field is declared as str (TKey is bound to str) and _inner_upsert
+            # already returns str keys. Convert UUIDs so get/search match upsert;
+            # leave any other type untouched.
+            key = {
+                self.definition.key_field.name: str(record.uuid) if isinstance(record.uuid, UUID) else record.uuid
+            }
             if not record.vector:
                 records_in_dict.append(properties | key)
             else:
