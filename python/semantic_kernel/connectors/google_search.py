@@ -12,6 +12,7 @@ from httpx import AsyncClient, HTTPStatusError, RequestError
 from pydantic import Field, SecretStr, ValidationError
 
 from semantic_kernel.connectors._search_shared import SearchLambdaVisitor
+from semantic_kernel.const import USER_AGENT
 from semantic_kernel.data.text_search import (
     KernelSearchResults,
     SearchOptions,
@@ -262,7 +263,7 @@ class GoogleSearch(KernelBaseModel, TextSearch):
         )
 
         full_url = f"{CUSTOM_SEARCH_URL}{self._build_query(query, options)}"
-        headers = {"user_agent": SEMANTIC_KERNEL_USER_AGENT}
+        headers = {USER_AGENT: SEMANTIC_KERNEL_USER_AGENT}
         try:
             async with AsyncClient(timeout=5) as client:
                 response = await client.get(full_url, headers=headers)

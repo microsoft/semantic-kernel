@@ -12,6 +12,7 @@ from httpx import AsyncClient, HTTPStatusError, RequestError
 from pydantic import Field, SecretStr, ValidationError
 
 from semantic_kernel.connectors._search_shared import SearchLambdaVisitor
+from semantic_kernel.const import USER_AGENT
 from semantic_kernel.data.text_search import (
     KernelSearchResults,
     SearchOptions,
@@ -224,7 +225,7 @@ class BraveSearch(KernelBaseModel, TextSearch):
 
         headers = {
             "X-Subscription-Token": self.settings.api_key.get_secret_value(),
-            "user_agent": SEMANTIC_KERNEL_USER_AGENT,
+            USER_AGENT: SEMANTIC_KERNEL_USER_AGENT,
         }
         try:
             async with AsyncClient(timeout=5) as client:

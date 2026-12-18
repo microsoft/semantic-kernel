@@ -3,7 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import HTTPStatusError, RequestError, Response
+from httpx import HTTPStatusError, Request, RequestError, Response
 
 from semantic_kernel.connectors.google_search import (
     GoogleSearch,
@@ -13,6 +13,7 @@ from semantic_kernel.connectors.google_search import (
 )
 from semantic_kernel.data.text_search import TextSearchResult
 from semantic_kernel.exceptions import ServiceInitializationError, ServiceInvalidRequestError
+from semantic_kernel.utils.telemetry.user_agent import SEMANTIC_KERNEL_USER_AGENT
 
 
 @pytest.fixture
@@ -68,6 +69,19 @@ async def test_google_search_partial_items_in_response(google_search) -> None:
         assert len(items) == 2
         assert items[0] == snippet_1
         assert items[1] == snippet_2
+
+
+async def test_google_search_sends_user_agent_header(google_search) -> None:
+    """Test that the request carries the standard User-Agent header."""
+    response = Response(status_code=200, text='{"items": []}', request=Request("GET", "https://example.com"))
+    get_mock = AsyncMock(return_value=response)
+
+    with patch("httpx.AsyncClient.get", new=get_mock):
+        await google_search.search("test")
+
+    headers = get_mock.call_args.kwargs["headers"]
+    assert headers["User-Agent"] == SEMANTIC_KERNEL_USER_AGENT
+    assert "user_agent" not in headers
 
 
 async def test_google_search_request_http_status_error(google_search) -> None:
