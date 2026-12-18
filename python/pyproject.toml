@@ -40,7 +40,7 @@ dependencies = [
     # openai connector
     "openai >= 2.0.0",
     # openapi and swagger
-    "openapi_core >= 0.18,<0.20",
+    "openapi_core >= 0.18,< 0.24",
     "websockets >= 13, < 18",
     "aiortc>=1.9.0",
     # OpenTelemetry
