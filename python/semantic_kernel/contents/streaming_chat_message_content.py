@@ -16,6 +16,7 @@ from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.streaming_annotation_content import StreamingAnnotationContent
 from semantic_kernel.contents.streaming_content_mixin import StreamingContentMixin
 from semantic_kernel.contents.streaming_file_reference_content import StreamingFileReferenceContent
+from semantic_kernel.contents.streaming_reasoning_content import StreamingReasoningContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
@@ -30,7 +31,8 @@ STREAMING_CMC_ITEM_TYPES = Annotated[
     | FunctionCallContent
     | StreamingTextContent
     | StreamingAnnotationContent
-    | StreamingFileReferenceContent,
+    | StreamingFileReferenceContent
+    | StreamingReasoningContent,
     Field(discriminator=DISCRIMINATOR_FIELD),
 ]
 
