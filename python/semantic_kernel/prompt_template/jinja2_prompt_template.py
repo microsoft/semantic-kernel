@@ -106,10 +106,7 @@ class Jinja2PromptTemplate(PromptTemplateBase):
             template = self._env.from_string(self.prompt_template_config.template, globals=helpers)
             return await template.render_async(**arguments)
         except TemplateError as exc:
-            logger.error(
-                f"Error rendering prompt template: {self.prompt_template_config.template} with arguments: {arguments}"
-            )
+            logger.error(f"Error rendering prompt template: {self.prompt_template_config.template}")
             raise Jinja2TemplateRenderException(
-                f"Error rendering prompt template: {self.prompt_template_config.template} with "
-                f"arguments: {arguments}: error: {exc}"
+                f"Error rendering prompt template: {self.prompt_template_config.template}: error: {exc}"
             ) from exc
