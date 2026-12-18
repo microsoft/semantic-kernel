@@ -7,6 +7,7 @@ import pytest
 from vertexai.generative_models import Content, GenerativeModel
 
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
+from semantic_kernel.connectors.ai.google.shared_utils import filter_system_message
 from semantic_kernel.connectors.ai.google.vertex_ai.services.vertex_ai_chat_completion import VertexAIChatCompletion
 from semantic_kernel.connectors.ai.google.vertex_ai.vertex_ai_prompt_execution_settings import (
     VertexAIChatPromptExecutionSettings,
@@ -397,19 +398,25 @@ def test_vertex_ai_chat_completion_parse_chat_history_correctly(vertex_ai_unit_t
 
     chat_history = ChatHistory()
     chat_history.add_system_message("test_system_message")
+    chat_history.add_developer_message("test_developer_message")
     chat_history.add_user_message("test_user_message")
     chat_history.add_assistant_message("test_assistant_message")
 
     parsed_chat_history = vertex_ai_chat_completion._prepare_chat_history_for_request(chat_history)
 
     assert isinstance(parsed_chat_history, list)
-    # System message should be ignored
+    # System and developer messages should be ignored (provided as system_instruction)
     assert len(parsed_chat_history) == 2
     assert all(isinstance(message, Content) for message in parsed_chat_history)
     assert parsed_chat_history[0].role == "user"
     assert parsed_chat_history[0].parts[0].text == "test_user_message"
     assert parsed_chat_history[1].role == "model"
     assert parsed_chat_history[1].parts[0].text == "test_assistant_message"
+
+    # A developer-only message is mapped to system_instruction, not dropped.
+    developer_history = ChatHistory()
+    developer_history.add_developer_message("test_developer_message")
+    assert filter_system_message(developer_history) == "test_developer_message"
 
 
 # region thought_signature deserialization tests
