@@ -15,6 +15,7 @@ from semantic_kernel.connectors.ai.ollama.services.ollama_chat_completion import
 from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.function_call_content import FunctionCallContent
+from semantic_kernel.contents.function_result_content import FunctionResultContent
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.exceptions.service_exceptions import (
@@ -267,6 +268,30 @@ async def test_prepare_chat_history_for_request(setup_ollama_chat_completion):
 
     prepared_history = ollama_chat_completion._prepare_chat_history_for_request(chat_history)
     assert prepared_history == []
+
+
+@pytest.mark.parametrize("results", [["first"], ["first", "", "third"]])
+async def test_prepare_chat_history_preserves_all_tool_results(setup_ollama_chat_completion, results):
+    ollama_chat_completion, _ = setup_ollama_chat_completion
+    history = ChatHistory()
+    history.add_user_message("Run the coding checks.")
+    history.add_message(
+        ChatMessageContent(
+            role="tool",
+            items=[
+                FunctionResultContent(id=str(index), function_name=f"check_{index}", result=result)
+                for index, result in enumerate(results)
+            ],
+        )
+    )
+    history.add_user_message("Summarize the checks.")
+
+    messages = ollama_chat_completion._prepare_chat_history_for_request(history)
+
+    assert [message.role for message in messages] == ["user", *(["tool"] * len(results)), "user"]
+    assert [message.content for message in messages[1:-1]] == results
+    assert len(history.messages) == 3
+    assert len(history.messages[1].items) == len(results)
 
 
 async def test_service_url_with_httpx_client(model_id: str) -> None:
