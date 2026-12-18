@@ -212,12 +212,24 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
             ):
                 yield chunk
 
+        # Gemini can send each function call in its own chunk, so number the calls across the whole stream.
+        # Otherwise two calls to the same function get the same id and are merged when the chunks are added.
+        function_call_count = 0
+
+        def _create_messages(chunk: GenerateContentResponse) -> list[StreamingChatMessageContent]:
+            nonlocal function_call_count
+            messages = []
+            for candidate in chunk.candidates:  # type: ignore
+                message = self._create_streaming_chat_message_content(
+                    chunk, candidate, function_invoke_attempt, function_call_index=function_call_count
+                )
+                function_call_count += sum(1 for item in message.items if isinstance(item, FunctionCallContent))
+                messages.append(message)
+            return messages
+
         if self.client:
             async for chunk in _generate_content_stream(self.client):
-                yield [
-                    self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                    for candidate in chunk.candidates  # type: ignore
-                ]
+                yield _create_messages(chunk)
         elif self.service_settings.use_vertexai:
             with Client(
                 vertexai=True,
@@ -226,20 +238,14 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
                 http_options=self._get_http_options(),
             ) as client:
                 async for chunk in _generate_content_stream(client):
-                    yield [
-                        self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                        for candidate in chunk.candidates  # type: ignore
-                    ]
+                    yield _create_messages(chunk)
         else:
             with Client(
                 api_key=self.service_settings.api_key.get_secret_value(),  # type: ignore[union-attr]
                 http_options=self._get_http_options(),
             ) as client:
                 async for chunk in _generate_content_stream(client):
-                    yield [
-                        self._create_streaming_chat_message_content(chunk, candidate, function_invoke_attempt)
-                        for candidate in chunk.candidates  # type: ignore
-                    ]
+                    yield _create_messages(chunk)
 
     @override
     def _verify_function_choice_settings(self, settings: "PromptExecutionSettings") -> None:
@@ -347,6 +353,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
         chunk: GenerateContentResponse,
         candidate: Candidate,
         function_invoke_attempt: int = 0,
+        function_call_index: int = 0,
     ) -> StreamingChatMessageContent:
         """Create a streaming chat message content object.
 
@@ -354,6 +361,8 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
             chunk: The response from the service.
             candidate: The candidate from the response.
             function_invoke_attempt: The function invoke attempt.
+            function_call_index: The number of function calls already received in the stream,
+                used to give each function call a unique id.
 
         Returns:
             A streaming chat message content object.
@@ -365,7 +374,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
 
         items: list[STREAMING_ITEM_TYPES] = []
         if candidate.content and candidate.content.parts:
-            for idx, part in enumerate(candidate.content.parts):
+            for part in candidate.content.parts:
                 if part.text:
                     items.append(
                         StreamingTextContent(
@@ -382,7 +391,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
                         fc_metadata["thought_signature"] = thought_sig
                     items.append(
                         FunctionCallContent(
-                            id=f"{part.function_call.name}_{idx!s}",
+                            id=f"{part.function_call.name}_{function_call_index!s}",
                             name=format_gemini_function_name_to_kernel_function_fully_qualified_name(
                                 part.function_call.name  # type: ignore[arg-type]
                             ),
@@ -390,6 +399,7 @@ class GoogleAIChatCompletion(GoogleAIBase, ChatCompletionClientBase):
                             metadata=fc_metadata if fc_metadata else None,
                         )
                     )
+                    function_call_index += 1
 
         return StreamingChatMessageContent(
             ai_model_id=self.ai_model_id,
