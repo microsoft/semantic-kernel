@@ -496,3 +496,16 @@ def test_lambda_filter(collection, filter, result):
     else:
         filter_string = collection._build_filter(filter)
         assert filter_string == result
+
+
+@mark.parametrize(
+    "filter, result",
+    [
+        ('lambda x: x.content in ["a", "b"]', "(content eq 'a' or content eq 'b')"),
+        ('lambda x: x.content in ("a", "O\'Reilly")', "(content eq 'a' or content eq 'O''Reilly')"),
+        ('lambda x: x.content not in ["a", "b"]', "not (content eq 'a' or content eq 'b')"),
+        ("lambda x: x.content in []", "false"),
+    ],
+)
+def test_lambda_filter_in_list(collection, filter, result):
+    assert collection._build_filter(filter) == result

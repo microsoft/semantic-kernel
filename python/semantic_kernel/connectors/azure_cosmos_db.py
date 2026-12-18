@@ -957,6 +957,9 @@ class CosmosNoSqlCollection(
                         case ast.Invert():
                             raise NotImplementedError("Invert operation is not supported.")
                     raise NotImplementedError(f"Unsupported unary operator: {type(node.op)}")
+                case ast.List() | ast.Tuple():
+                    # Cosmos DB: array literal, e.g. ARRAY_CONTAINS([@filter_p0, @filter_p1], c.field)
+                    return "[" + ", ".join(parse(elt) for elt in node.elts) + "]"
                 case ast.Attribute():
                     # Cosmos DB: c.field_name
                     if node.attr not in self.definition.storage_names:

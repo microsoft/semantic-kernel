@@ -423,6 +423,23 @@ class RedisCollection(
                 raise VectorStoreOperationException(f"Cannot filter on vector field '{field_name}'.")
             return lambda: Tag(field_name)
 
+        def in_expr(field_expr, value, negate=False):
+            if not isinstance(value, list) or isinstance(field_expr, Tag):
+                # Tag supports list equality: @field:{a|b}
+                return field_expr != value if negate else field_expr == value
+            if not value:
+                raise NotImplementedError("'in' with an empty list is not supported in RedisVL filters.")
+            # Text and Num reject a list, so combine one comparison per element.
+            if negate:
+                expr = field_expr != value[0]
+                for v in value[1:]:
+                    expr = expr & (field_expr != v)
+                return expr
+            expr = field_expr == value[0]
+            for v in value[1:]:
+                expr = expr | (field_expr == v)
+            return expr
+
         match node:
             case ast.Compare():
                 if len(node.ops) > 1:
@@ -457,9 +474,9 @@ class RedisCollection(
                         case ast.LtE():
                             return field_expr <= value
                         case ast.In():
-                            return field_expr == value  # Tag/Text/Num support list equality
+                            return in_expr(field_expr, value)
                         case ast.NotIn():
-                            return ~(field_expr == value)
+                            return in_expr(field_expr, value, negate=True)
                     raise NotImplementedError(f"Unsupported operator: {type(op)}")
                 if isinstance(right, (ast.Attribute, ast.Name)):
                     # Reverse: value op field
@@ -520,6 +537,8 @@ class RedisCollection(
                         f"Field '{node.id}' not in data model (storage property names are used)."
                     )
                 return node.id
+            case ast.List() | ast.Tuple():
+                return [self._lambda_parser(elt) for elt in node.elts]
             case ast.Constant():
                 return node.value
         raise NotImplementedError(f"Unsupported AST node: {type(node)}")
