@@ -947,6 +947,42 @@ class PostgresCollection(
                             return sql.SQL("{} IS NULL" if isinstance(op, ast.Eq) else "{} IS NOT NULL").format(
                                 parse(left_node)
                             )
+                    if isinstance(op, (ast.In, ast.NotIn)) and isinstance(right_node, ast.List):
+                        has_null = any(
+                            isinstance(element, ast.Constant) and element.value is None for element in right_node.elts
+                        )
+                        if has_null:
+                            scalar_types = (str, int, float, bool)
+                            literals = [
+                                element.value
+                                for element in right_node.elts
+                                if isinstance(element, ast.Constant)
+                                and (element.value is None or isinstance(element.value, scalar_types))
+                            ]
+                            if (
+                                isinstance(left_node, ast.Constant)
+                                and (left_node.value is None or isinstance(left_node.value, scalar_types))
+                                and len(literals) == len(right_node.elts)
+                            ):
+                                # PostgreSQL cannot infer the type of a bare parameter in IS NULL.
+                                # Fold an entirely literal membership test before binding anything.
+                                matches = left_node.value in literals
+                                return sql.SQL("TRUE" if matches == isinstance(op, ast.In) else "FALSE")
+                            non_null = [
+                                element
+                                for element in right_node.elts
+                                if not (isinstance(element, ast.Constant) and element.value is None)
+                            ]
+                            null_test = sql.SQL("{} IS NULL" if isinstance(op, ast.In) else "{} IS NOT NULL")
+                            if not non_null:
+                                return null_test.format(parse(left_node))
+                            keyword = "IN" if isinstance(op, ast.In) else "NOT IN"
+                            comparison = sql.SQL(f"{{}} {keyword} {{}}").format(
+                                parse(left_node), parse(ast.List(elts=non_null))
+                            )
+                            null_check = null_test.format(parse(left_node))
+                            joiner = " OR " if isinstance(op, ast.In) else " AND "
+                            return sql.SQL("({})").format(sql.SQL(joiner).join([comparison, null_check]))
                     left = parse(left_node)
                     right = parse(right_node)
                     match op:
