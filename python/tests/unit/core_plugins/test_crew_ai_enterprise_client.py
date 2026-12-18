@@ -70,3 +70,101 @@ async def test_get_status_rejects_invalid_task_id_without_request(crew_ai_client
         await crew_ai_client.get_status(task_id)
 
     crew_ai_client.session.get.assert_not_called()
+
+
+async def test_constructor_uses_supplied_session():
+    session = aiohttp.ClientSession()
+    try:
+        client = CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        )
+        assert client.session is session
+    finally:
+        await session.close()
+
+
+async def test_constructor_creates_default_session_when_omitted():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    try:
+        assert isinstance(client.session, aiohttp.ClientSession)
+    finally:
+        await client.session.close()
+
+
+async def test_aexit_does_not_close_caller_supplied_session():
+    session = aiohttp.ClientSession()
+    try:
+        async with CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        ):
+            pass
+        assert not session.closed
+        # The shared session must remain usable by other callers.
+        async with CrewAIEnterpriseClient(
+            endpoint="https://test.com",
+            auth_token="FakeToken",
+            session=session,
+        ) as client:
+            assert client.session is session
+            assert not session.closed
+    finally:
+        if not session.closed:
+            await session.close()
+
+
+async def test_aexit_does_not_close_session_assigned_via_setter():
+    session = aiohttp.ClientSession()
+    try:
+        client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+        client.session = session
+        async with client:
+            pass
+        assert not session.closed
+    finally:
+        if not session.closed:
+            await session.close()
+
+
+async def test_aexit_closes_client_created_session():
+    async with CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken") as client:
+        session = client.session
+        assert isinstance(session, aiohttp.ClientSession)
+        assert not session.closed
+    assert session.closed
+
+
+async def test_setter_rejects_replacement_of_owned_open_session():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    owned = client.session
+    try:
+        replacement = aiohttp.ClientSession()
+        try:
+            with pytest.raises(RuntimeError, match="owns an open session"):
+                client.session = replacement
+            assert client.session is owned
+            assert not owned.closed
+        finally:
+            await replacement.close()
+    finally:
+        if not owned.closed:
+            await owned.close()
+
+
+async def test_setter_allows_replacement_after_owned_session_is_closed():
+    client = CrewAIEnterpriseClient(endpoint="https://test.com", auth_token="FakeToken")
+    owned = client.session
+    await owned.close()
+    replacement = aiohttp.ClientSession()
+    try:
+        client.session = replacement
+        assert client.session is replacement
+        async with client:
+            pass
+        assert not replacement.closed
+    finally:
+        if not replacement.closed:
+            await replacement.close()
