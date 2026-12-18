@@ -6,9 +6,11 @@ from typing import Annotated, Any, ClassVar, Literal, Optional, Union
 from unittest.mock import Mock
 
 import pytest
-from pydantic import Field
+from jsonschema import Draft202012Validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from semantic_kernel.connectors.utils.structured_output_schema import generate_structured_output_response_format_schema
+from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterMetadata
 from semantic_kernel.kernel_pydantic import KernelBaseModel
 from semantic_kernel.schema.kernel_json_schema_builder import KernelJsonSchemaBuilder
 
@@ -83,6 +85,40 @@ class PydanticModelWithConstrainedField(KernelBaseModel):
 
 class PydanticModelWithAnnotatedDescription(KernelBaseModel):
     name: Annotated[str, "display name"]
+
+
+class AliasedInput(BaseModel):
+    code: int = Field(alias="wire_code", description="The code")
+
+
+class SharedAliasedInput(BaseModel):
+    first: int = Field(alias="wire_code")
+    second: int = Field(alias="wire_code")
+
+
+class AliasDisabledInput(BaseModel):
+    model_config = ConfigDict(validate_by_alias=False, validate_by_name=True)
+    code: int = Field(alias="wire_code", description="A code")
+
+
+class ValidationAliasedInput(BaseModel):
+    code: int = Field(alias="legacy_code", validation_alias="wire_code")
+
+
+class SerializationAliasedInput(BaseModel):
+    code: int = Field(serialization_alias="serialized_code")
+
+
+class UnaliasedInput(BaseModel):
+    code: int
+
+
+class EmptyAliasedInput(BaseModel):
+    code: int = Field(alias="")
+
+
+class NestedAliasedInput(BaseModel):
+    child: AliasedInput = Field(alias="wire_child")
 
 
 class NonPydanticStep:
@@ -177,6 +213,120 @@ def test_build_model_schema_uses_annotated_metadata_description():
 
     assert schema["properties"]["name"] == {"type": "string", "description": "display name"}
     json.dumps(schema)
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+@pytest.mark.parametrize("entry", ["build", "build_model_schema"])
+def test_pydantic_alias_keys(structured_output, entry):
+    schema = getattr(KernelJsonSchemaBuilder, entry)(AliasedInput, structured_output=structured_output)
+
+    assert schema["properties"] == {"wire_code": {"type": "integer", "description": "The code"}}
+    assert schema["required"] == ["wire_code"]
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+@pytest.mark.parametrize("entry", ["build", "build_model_schema"])
+def test_pydantic_alias_shared_required_names(structured_output, entry):
+    payload = {"wire_code": 7}
+    model = SharedAliasedInput.model_validate(payload)
+    assert model.first == model.second == 7
+
+    schema = getattr(KernelJsonSchemaBuilder, entry)(SharedAliasedInput, structured_output=structured_output)
+    Draft202012Validator.check_schema(schema)
+
+    assert Draft202012Validator(schema).is_valid(payload)
+    assert list(schema["properties"]) == ["wire_code"]
+    assert schema["required"] == ["wire_code"]
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+@pytest.mark.parametrize("payload", [{"wire_code": 7}, {"code": 7}])
+def test_pydantic_alias_validation_matches_schema(payload, structured_output):
+    schema = KernelJsonSchemaBuilder.build(AliasedInput, structured_output=structured_output)
+    try:
+        AliasedInput.model_validate(payload)
+    except ValidationError:
+        model_accepts = False
+    else:
+        model_accepts = True
+
+    assert Draft202012Validator(schema).is_valid(payload) == model_accepts
+
+
+@pytest.mark.parametrize("model", [AliasedInput, ValidationAliasedInput])
+def test_pydantic_alias_parameter_metadata_pipeline(model):
+    metadata = KernelParameterMetadata(name="payload", type_object=model)
+
+    assert list(metadata.schema_data["properties"]) == ["wire_code"]
+    assert metadata.schema_data["required"] == ["wire_code"]
+
+
+@pytest.mark.parametrize("caller", ["metadata", "structured_infer"])
+@pytest.mark.parametrize(
+    ("payload", "accepted"),
+    [pytest.param({"code": 7}, True, id="field_name"), pytest.param({"wire_code": 7}, False, id="alias")],
+)
+def test_pydantic_alias_name_only_model_config(caller, payload, accepted):
+    if caller == "metadata":
+        schema = KernelParameterMetadata(name="payload", type_object=AliasDisabledInput).schema_data
+    else:
+        schema = KernelParameterMetadata.infer_schema(type_object=AliasDisabledInput, structured_output=True)
+    assert schema is not None
+
+    try:
+        AliasDisabledInput.model_validate(payload)
+    except ValidationError:
+        model_accepts = False
+    else:
+        model_accepts = True
+
+    assert model_accepts == accepted
+    assert Draft202012Validator(schema).is_valid(payload) == model_accepts
+    assert schema["properties"] == {"code": {"type": "integer", "description": "A code"}}
+    assert schema["required"] == ["code"]
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+def test_pydantic_alias_string_validation_precedence(structured_output):
+    schema = KernelJsonSchemaBuilder.build(ValidationAliasedInput, structured_output=structured_output)
+
+    assert list(schema["properties"]) == ["wire_code"]
+    assert schema["required"] == ["wire_code"]
+    assert ValidationAliasedInput.model_validate({"wire_code": 7}).code == 7
+    with pytest.raises(ValidationError):
+        ValidationAliasedInput.model_validate({"legacy_code": 7})
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+@pytest.mark.parametrize("model", [UnaliasedInput, SerializationAliasedInput])
+def test_pydantic_alias_no_input_alias_preserves_names(model, structured_output):
+    schema = KernelJsonSchemaBuilder.build(model, structured_output=structured_output)
+
+    assert schema["properties"] == {"code": {"type": "integer"}}
+    assert schema["required"] == ["code"]
+    assert Draft202012Validator(schema).is_valid({"code": 7})
+    assert model.model_validate({"code": 7}).code == 7
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+def test_pydantic_alias_empty_string(structured_output):
+    schema = KernelJsonSchemaBuilder.build(EmptyAliasedInput, structured_output=structured_output)
+
+    assert schema["properties"] == {"": {"type": "integer"}}
+    assert schema["required"] == [""]
+    assert EmptyAliasedInput.model_validate({"": 7}).code == 7
+
+
+@pytest.mark.parametrize("structured_output", [False, True])
+def test_pydantic_alias_nested_model(structured_output):
+    schema = KernelJsonSchemaBuilder.build(NestedAliasedInput, structured_output=structured_output)
+    payload = {"wire_child": {"wire_code": 7}}
+
+    assert list(schema["properties"]) == ["wire_child"]
+    assert schema["required"] == ["wire_child"]
+    assert schema["properties"]["wire_child"]["required"] == ["wire_code"]
+    assert Draft202012Validator(schema).is_valid(payload)
+    assert NestedAliasedInput.model_validate(payload).child.code == 7
 
 
 def test_build_from_type_name():
