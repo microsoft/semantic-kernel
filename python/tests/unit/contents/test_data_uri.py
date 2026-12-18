@@ -66,6 +66,37 @@ from semantic_kernel.exceptions.content_exceptions import ContentInitializationE
             "base64",
             id="with_params",
         ),
+        # Regression for https://github.com/microsoft/semantic-kernel/issues/15078:
+        # charset parameter with hyphen in value was absorbed into data_format
+        pytest.param(
+            "data:text/plain;charset=utf-8;base64,aGVsbG8=",
+            b"hello",
+            "aGVsbG8=",
+            "text/plain",
+            {"charset": "utf-8"},
+            "base64",
+            id="charset_utf8_param",
+        ),
+        # Regression: MIME subtype with '+' was rejected outright
+        pytest.param(
+            "data:image/svg+xml;base64,PHN2Zy8+",
+            b"<svg/>",
+            "PHN2Zy8+",
+            "image/svg+xml",
+            {},
+            "base64",
+            id="svg_plus_xml",
+        ),
+        # Regression: MIME subtype with digits was rejected
+        pytest.param(
+            "data:font/woff2;base64,AQIDBA==",
+            b"\x01\x02\x03\x04",
+            "AQIDBA==",
+            "font/woff2",
+            {},
+            "base64",
+            id="font_woff2",
+        ),
     ],
 )
 def test_data_uri_from_data_uri_str(
