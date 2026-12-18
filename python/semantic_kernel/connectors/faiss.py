@@ -9,7 +9,7 @@ import numpy as np
 from pydantic import Field
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
-from semantic_kernel.connectors.in_memory import IN_MEMORY_SCORE_KEY, InMemoryCollection, InMemoryStore, TKey
+from semantic_kernel.connectors.in_memory import AttributeDict, InMemoryCollection, InMemoryStore, TKey
 from semantic_kernel.data.vector import (
     DistanceFunction,
     IndexKind,
@@ -242,9 +242,7 @@ class FaissCollection(InMemoryCollection[TKey, TModel], Generic[TKey, TModel]):
             # if the key is not in the filtered records, we ignore it
             if key not in filtered_records:
                 continue
-            filtered_records[key][IN_MEMORY_SCORE_KEY] = distances[0][i]
-            # so we return the list in the order of the search, with the record from the inner_storage.
-            return_list.append(filtered_records[key])
+            return_list.append((AttributeDict(filtered_records[key]), float(distances[0][i])))
         return KernelSearchResults(
             results=self._get_vector_search_results_from_results(return_list, options),
             total_count=len(return_list) if options and options.include_total_count else None,

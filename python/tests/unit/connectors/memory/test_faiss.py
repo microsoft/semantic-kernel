@@ -195,8 +195,11 @@ async def test_ensure_collection_deleted(faiss_collection):
     assert faiss_collection.inner_storage == {}
 
 
-@mark.parametrize("dist", [DistanceFunction.EUCLIDEAN_SQUARED_DISTANCE, DistanceFunction.DOT_PROD])
-async def test_ensure_collection_exists_and_search(faiss_collection, dist):
+@mark.parametrize(
+    ("dist", "expected_scores"),
+    [(DistanceFunction.EUCLIDEAN_SQUARED_DISTANCE, [0.0, 20.0]), (DistanceFunction.DOT_PROD, [5.0, -5.0])],
+)
+async def test_ensure_collection_exists_and_search(faiss_collection, dist, expected_scores):
     for field in faiss_collection.definition.fields:
         if field.name == "vector":
             field.distance_function = dist
@@ -205,14 +208,14 @@ async def test_ensure_collection_exists_and_search(faiss_collection, dist):
     record2 = {"id": "testid2", "content": "test content", "vector": [-1.0, -1.0, -1.0, -1.0, -1.0]}
     await faiss_collection.upsert([record1, record2])
     results = await faiss_collection.search(
-        vector=[0.9, 0.9, 0.9, 0.9, 0.9],
+        vector=record1["vector"],
         vector_property_name="vector",
         include_total_count=True,
         include_vectors=True,
     )
     assert results.total_count == 2
-    idx = 0
-    async for res in results.results:
-        assert res.record == record1 if idx == 0 else record2
-        idx += 1
+    hits = [hit async for hit in results.results]
+    assert [hit.record for hit in hits] == [record1, record2]
+    assert [hit.score for hit in hits] == expected_scores
+    assert faiss_collection.inner_storage == {"testid1": record1, "testid2": record2}
     await faiss_collection.ensure_collection_deleted()
