@@ -1,9 +1,12 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import dataclasses
 import sys
 import types
 from enum import Enum
 from typing import Any, ClassVar, Literal, Union, get_args, get_origin, get_type_hints
+
+from pydantic.fields import FieldInfo
 
 from semantic_kernel.const import PARSED_ANNOTATION_UNION_DELIMITER
 from semantic_kernel.exceptions.function_exceptions import FunctionInvalidParameterConfiguration
@@ -112,7 +115,7 @@ class KernelJsonSchemaBuilder:
                             if isinstance(item, dict) and isinstance(item.get("description"), str):
                                 field_description = item["description"]
                                 break
-            if not cls._is_optional(field_type):
+            if not cls._is_optional(field_type) and (structured_output or not cls._has_default(model, field_name)):
                 required.append(field_name)
             properties[field_name] = cls.build(field_type, field_description, structured_output)
 
@@ -129,6 +132,18 @@ class KernelJsonSchemaBuilder:
     @classmethod
     def _is_optional(cls, field_type: Any) -> bool:
         return get_origin(field_type) in {types.UnionType, Union} and type(None) in get_args(field_type)
+
+    @classmethod
+    def _has_default(cls, model: type, field_name: str) -> bool:
+        field_info = getattr(model, "model_fields", {}).get(field_name)
+        if isinstance(field_info, FieldInfo):
+            return not field_info.is_required()
+        if dataclasses.is_dataclass(model):
+            field = {f.name: f for f in dataclasses.fields(model)}.get(field_name)
+            return field is not None and (
+                field.default is not dataclasses.MISSING or field.default_factory is not dataclasses.MISSING
+            )
+        return False
 
     @classmethod
     def build_from_type_name(cls, parameter_type: str, description: str | None = None) -> dict[str, Any]:
