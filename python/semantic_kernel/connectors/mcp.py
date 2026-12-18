@@ -111,7 +111,7 @@ def _mcp_content_types_to_kernel_content(
     if isinstance(mcp_type, types.ResourceLink):
         return [
             BinaryContent(
-                uri=mcp_type.uri,  # type: ignore
+                uri=str(mcp_type.uri),
                 mime_type=mcp_type.mimeType,
                 inner_content=mcp_type,
             )

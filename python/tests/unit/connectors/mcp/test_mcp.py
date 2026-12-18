@@ -1022,3 +1022,22 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_call_tool_returns_resource_link():
+    plugin = MCPSsePlugin(name="TestMCPPlugin", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.call_tool.return_value = types.CallToolResult(
+        content=[
+            types.TextContent(type="text", text="here is the doc"),
+            types.ResourceLink(
+                type="resource_link", uri="file:///docs/faq.md", name="faq.md", mimeType="text/markdown"
+            ),
+        ]
+    )
+    plugin.session = session
+
+    result = await plugin.call_tool("media")
+
+    assert result[0].text == "here is the doc"
+    assert str(result[1].uri) == "file:///docs/faq.md"
