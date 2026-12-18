@@ -477,7 +477,8 @@ class Agent(KernelBaseModel, ABC):
             return self.arguments
 
         # Both are not None, so merge with precedence for override_args.
-        merged_execution_settings = self.arguments.execution_settings or {}
+        # Copy so the override does not leak into the agent's own default settings.
+        merged_execution_settings = dict(self.arguments.execution_settings or {})
         if override_args.execution_settings:
             merged_execution_settings.update(override_args.execution_settings)
 
