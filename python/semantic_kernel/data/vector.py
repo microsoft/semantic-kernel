@@ -25,6 +25,7 @@ from typing import (
     runtime_checkable,
 )
 
+import numpy as np
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from pydantic.dataclasses import dataclass as pyd_dataclass
 
@@ -1119,39 +1120,46 @@ class VectorStoreRecordHandler(KernelBaseModel, Generic[TKey, TModel]):
         container_mode: bool = False,
         **kwargs: Any,
     ):
-        """Gather all fields to embed, batch the embedding generation and store."""
+        """Gather all fields to embed, batch the embedding generation and store.
+
+        Records whose field already holds a vector are left unchanged.
+        """
+        records: list[Any] = inputs if isinstance(inputs, list) else [inputs]
+        if not records:
+            return
+        dict_like = (getter := getattr(records[0], "get", False)) and callable(getter)
+        to_embed: list[Any] = []
         contents: list[Any] = []
-        dict_like = (getter := getattr(inputs, "get", False)) and callable(getter)
-        list_of_dicts: bool = False
-        if isinstance(inputs, list):
-            list_of_dicts = (getter := getattr(inputs[0], "get", False)) and callable(getter)
-            for record in inputs:
-                if list_of_dicts:
-                    contents.append(record.get(field_name))  # type: ignore
-                else:
-                    contents.append(getattr(record, field_name))
-        else:
-            if dict_like:
-                contents.append(inputs.get(field_name))  # type: ignore
-            else:
-                contents.append(getattr(inputs, field_name))
+        for record in records:
+            content = record.get(field_name) if dict_like else getattr(record, field_name)
+            if _is_vector(content):
+                continue
+            to_embed.append(record)
+            contents.append(content)
+        if not contents:
+            return
 
         vectors = await embedding_generator.generate_raw_embeddings(
             texts=contents, settings=PromptExecutionSettings(dimensions=dimensions), **kwargs
         )  # type: ignore
         if vectors is None:
             raise VectorStoreOperationException("No vectors were generated.")
-        if isinstance(inputs, list):
-            for record, vector in zip(inputs, vectors):
-                if list_of_dicts:
-                    record[field_name] = vector  # type: ignore
-                else:
-                    setattr(record, field_name, vector)
-            return
-        if dict_like:
-            inputs[field_name] = vectors[0]  # type: ignore
-            return
-        setattr(inputs, field_name, vectors[0])
+        for record, vector in zip(to_embed, vectors):
+            if dict_like:
+                record[field_name] = vector
+            else:
+                setattr(record, field_name, vector)
+
+
+def _is_vector(value: Any) -> bool:
+    """Check if a value is already a vector, so it does not need to be embedded."""
+    if isinstance(value, np.ndarray):
+        return value.ndim == 1 and np.issubdtype(value.dtype, np.number)
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) > 0
+        and all(isinstance(item, (int, float, np.number)) and not isinstance(item, bool) for item in value)
+    )
 
 
 # region: VectorStoreRecordCollection
