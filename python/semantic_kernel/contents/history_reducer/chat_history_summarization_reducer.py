@@ -201,6 +201,8 @@ class ChatHistorySummarizationReducer(ChatHistoryReducer):
             and self.target_count == other.target_count
             and self.use_single_summary == other.use_single_summary
             and self.summarization_instructions == other.summarization_instructions
+            and self.fail_on_error == other.fail_on_error
+            and self.include_function_content_in_summary == other.include_function_content_in_summary
         )
 
     def __hash__(self) -> int:

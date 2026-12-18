@@ -84,6 +84,22 @@ def test_summarization_reducer_eq_and_hash(mock_service):
     assert hash(r1) != hash(r3)
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [{"fail_on_error": False}, {"include_function_content_in_summary": True}],
+)
+def test_summarization_reducer_eq_matches_hash(mock_service, overrides):
+    base = ChatHistorySummarizationReducer(service=mock_service, target_count=5, threshold_count=2)
+    same = ChatHistorySummarizationReducer(service=mock_service, target_count=5, threshold_count=2)
+    other = ChatHistorySummarizationReducer(service=mock_service, target_count=5, threshold_count=2, **overrides)
+
+    assert base == same
+    assert hash(base) == hash(same)
+    # Reducers that behave differently must not compare equal, and equal objects must hash the same.
+    assert base != other
+    assert len({base, same, other}) == 2
+
+
 async def test_summarization_reducer_reduce_no_need(chat_messages, mock_service):
     reducer = ChatHistorySummarizationReducer(service=mock_service, target_count=10, threshold_count=0)
 
