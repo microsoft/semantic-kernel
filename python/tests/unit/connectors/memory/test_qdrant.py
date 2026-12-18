@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from pytest import fixture, mark, raises
 from qdrant_client.async_qdrant_client import AsyncQdrantClient
-from qdrant_client.models import Datatype, Distance, FieldCondition, Filter, MatchValue, VectorParams
+from qdrant_client.models import Datatype, Distance, FieldCondition, Filter, IsNullCondition, MatchValue, PayloadField, VectorParams
 
 from semantic_kernel.connectors.qdrant import QdrantCollection, QdrantStore
 from semantic_kernel.data.vector import DistanceFunction, VectorStoreField
@@ -333,6 +333,48 @@ async def test_search_filter(collection, mock_search):
         query=[1.0, 2.0, 3.0],
         using="vector",
         query_filter=Filter(must=[FieldCondition(key="id", match=MatchValue(value="id1"))]),
+        with_vectors=False,
+        limit=3,
+        offset=0,
+    )
+
+
+async def test_search_filter_eq_none(collection, mock_search):
+    # lambda x: x.content == None must use IsNullCondition, not MatchValue(value=None)
+    results = await collection.search(
+        vector=[1.0, 2.0, 3.0],
+        include_vectors=False,
+        filter=lambda x: x.content == None,  # noqa: E711
+    )
+    async for _ in results.results:
+        break
+
+    mock_search.assert_called_with(
+        collection_name="test",
+        query=[1.0, 2.0, 3.0],
+        using="vector",
+        query_filter=Filter(must=[IsNullCondition(is_null=PayloadField(key="content"))]),
+        with_vectors=False,
+        limit=3,
+        offset=0,
+    )
+
+
+async def test_search_filter_ne_none(collection, mock_search):
+    # lambda x: x.content != None must use Filter(must_not=[IsNullCondition(...)]), not FieldCondition(is_null=False)
+    results = await collection.search(
+        vector=[1.0, 2.0, 3.0],
+        include_vectors=False,
+        filter=lambda x: x.content != None,  # noqa: E711
+    )
+    async for _ in results.results:
+        break
+
+    mock_search.assert_called_with(
+        collection_name="test",
+        query=[1.0, 2.0, 3.0],
+        using="vector",
+        query_filter=Filter(must_not=[IsNullCondition(is_null=PayloadField(key="content"))]),
         with_vectors=False,
         limit=3,
         offset=0,
