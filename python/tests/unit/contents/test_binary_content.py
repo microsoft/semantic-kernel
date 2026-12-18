@@ -269,3 +269,74 @@ def test_write_to_file_overwrite_false_new_file():
         temp_file_path = Path(temp_dir) / "new_file.txt"
         binary.write_to_file(temp_file_path, overwrite=False)
         assert temp_file_path.read_bytes() == test_data
+
+
+def test_binary_content_raw_bytes_without_data_format():
+    """Test BinaryContent with raw non-UTF8 bytes doesn't raise UnicodeDecodeError."""
+    raw_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+    content = BinaryContent(data=raw_bytes, mime_type="application/octet-stream")
+    assert content.data_uri == "data:application/octet-stream;base64,iVBORw0KGgoAAAANSUhEUg=="
+    assert content.data_string == "iVBORw0KGgoAAAANSUhEUg=="
+    assert str(content) == "data:application/octet-stream;base64,iVBORw0KGgoAAAANSUhEUg=="
+    element = content.to_element()
+    assert element.text == "data:application/octet-stream;base64,iVBORw0KGgoAAAANSUhEUg=="
+
+
+def test_audio_content_raw_bytes_without_data_format():
+    """Test AudioContent with raw non-UTF8 bytes doesn't raise UnicodeDecodeError."""
+    from semantic_kernel.contents.audio_content import AudioContent
+
+    raw_audio = b"ID3\x03\x00\x00\x00\x00\x00\xff\xfb"
+    audio = AudioContent(data=raw_audio, mime_type="audio/mp3")
+    assert audio.data_uri.startswith("data:audio/mp3;base64,")
+    assert str(audio).startswith("data:audio/mp3;base64,")
+    element = audio.to_element()
+    assert element.text.startswith("data:audio/mp3;base64,")
+
+
+def test_binary_content_xml_unsafe_payload_prompt_roundtrip():
+    """Test BinaryContent with control characters (e.g. b'\\x00\\x01') emits valid XML prompt."""
+    from semantic_kernel.contents.chat_history import ChatHistory
+    from semantic_kernel.contents.chat_message_content import ChatMessageContent
+
+    raw_payload = b"\x00\x01\x02"
+    content = BinaryContent(data=raw_payload, mime_type="application/octet-stream")
+    assert content.data_uri == "data:application/octet-stream;base64,AAEC"
+
+    msg = ChatMessageContent(role="user", items=[content])
+    rendered = msg.to_prompt()
+    assert "data:application/octet-stream;base64,AAEC" in rendered
+
+    # Verify XML is well-formed and does not trigger ParseError in from_rendered_prompt
+    history = ChatHistory.from_rendered_prompt(rendered)
+    assert len(history.messages) == 1
+    assert "data:application/octet-stream;base64,AAEC" in str(history.messages[0])
+
+
+def test_binary_content_raw_bytes_then_plain_text_assignment():
+    """Test assigning string to BinaryContent after initialization with raw bytes."""
+    content = BinaryContent(data=b"\xff")
+    assert content.data_uri == "data:text/plain;base64,/w=="
+
+    # Update with plain string; must not fail with base64 decode error
+    content.data = "plain text"
+    assert content.data == b"plain text"
+    assert content.data_uri == "data:text/plain;,plain text"
+
+
+def test_audio_and_binary_content_raw_utf8_bytes_encoded_as_base64():
+    """Test raw binary bytes that happen to be valid UTF-8 still encode as base64, while string updates stay plain."""
+    from semantic_kernel.contents.audio_content import AudioContent
+
+    audio = AudioContent(data=b"audio data", mime_type="audio/wav")
+    assert audio.data_string == "YXVkaW8gZGF0YQ=="
+    assert audio.data_uri == "data:audio/wav;base64,YXVkaW8gZGF0YQ=="
+
+    audio.data = "plain text"
+    assert audio.data == b"plain text"
+    assert audio.data_string == "plain text"
+    assert audio.data_uri == "data:audio/wav;,plain text"
+
+    content = BinaryContent(data=b"valid utf8 bytes", mime_type="application/octet-stream")
+    assert content.data_string == "dmFsaWQgdXRmOCBieXRlcw=="
+    assert content.data_uri == "data:application/octet-stream;base64,dmFsaWQgdXRmOCBieXRlcw=="

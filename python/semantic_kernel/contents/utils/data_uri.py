@@ -8,7 +8,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Any, TypeVar
 
 from numpy import ndarray
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, PrivateAttr, ValidationError, field_validator
 from pydantic_core import Url
 
 from semantic_kernel.exceptions import ContentInitializationError
@@ -17,6 +17,22 @@ from semantic_kernel.kernel_pydantic import KernelBaseModel
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T", bound="DataUri")
+
+_XML_INVALID_CHAR_REGEX = re.compile(r"[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]")
+
+
+def _should_encode_as_base64(data: bytes) -> bool:
+    r"""Check if byte data requires base64 encoding.
+
+    Data must be encoded as base64 if it cannot be decoded as valid UTF-8,
+    or if it contains control characters invalid in XML 1.0 (such as b'\\x00\\x01')
+    which break downstream prompt serialization and ChatHistory round-trips.
+    """
+    try:
+        decoded = data.decode("utf-8")
+        return bool(_XML_INVALID_CHAR_REGEX.search(decoded))
+    except UnicodeDecodeError:
+        return True
 
 
 class DataUri(KernelBaseModel, validate_assignment=True):
@@ -42,6 +58,7 @@ class DataUri(KernelBaseModel, validate_assignment=True):
     mime_type: str | None = None
     parameters: MutableMapping[str, str] = Field(default_factory=dict)
     data_format: str | None = None
+    _is_raw_binary: bool = PrivateAttr(default=False)
 
     def __init__(
         self,
@@ -67,10 +84,13 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             kwargs: Any additional arguments.
         """
         args: dict[str, Any] = {}
+        is_raw_binary = False
         if data_bytes is not None:
             args["data_bytes"] = data_bytes
+            is_raw_binary = True
         if data_array is not None:
             args["data_array"] = data_array
+            is_raw_binary = True
 
         if mime_type is not None:
             args["mime_type"] = mime_type
@@ -79,7 +99,7 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         if data_format is not None:
             args["data_format"] = data_format
 
-        if data_str is not None and not data_bytes:
+        if data_str is not None and "data_array" not in args and "data_bytes" not in args:
             if data_format and data_format.lower() == "base64":
                 try:
                     args["data_bytes"] = base64.b64decode(data_str, validate=True)
@@ -90,19 +110,23 @@ class DataUri(KernelBaseModel, validate_assignment=True):
         if "data_array" not in args and "data_bytes" not in args:
             raise ContentInitializationError("Either data_bytes, data_str or data_array must be provided.")
         super().__init__(**args, **kwargs)
+        self._is_raw_binary = is_raw_binary
 
     def update_data(self, value: str | bytes | ndarray) -> None:
-        """Update the data, using either a string or bytes."""
+        """Update the data, using either a string, bytes, or ndarray."""
         match value:
             case ndarray():
                 self.data_array = value
+                self._is_raw_binary = True
             case str():
                 if self.data_format and self.data_format.lower() == "base64":
                     self.data_bytes = base64.b64decode(value, validate=True)
                 else:
                     self.data_bytes = value.encode("utf-8")
+                self._is_raw_binary = False
             case _:
                 self.data_bytes = value
+                self._is_raw_binary = True
 
     @field_validator("parameters", mode="before")
     def _validate_parameters(cls, value: list[str] | dict[str, str] | None) -> dict[str, str]:
@@ -150,6 +174,21 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             matches["mime_type"] = default_mime_type
         return cls(**matches)  # type: ignore
 
+    @property
+    def _effective_data_format(self) -> str | None:
+        """The data format, inferring base64 for output serialization when needed."""
+        if self.data_format and self.data_format.lower() == "base64":
+            return "base64"
+        raw = self.data_array.tobytes() if self.data_array is not None else self.data_bytes
+        if raw is not None:
+            if not self.data_format and (self._is_raw_binary or _should_encode_as_base64(raw)):
+                return "base64"
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return "base64"
+        return self.data_format
+
     def to_string(self, metadata: dict[str, str] | None = None) -> str:
         """Return the data uri as a string."""
         if metadata:
@@ -157,7 +196,8 @@ class DataUri(KernelBaseModel, validate_assignment=True):
             parameters = f";{parameters}" if parameters else ""
         else:
             parameters = ""
-        data_format = f"{self.data_format}" if self.data_format else ""
+        effective_format = self._effective_data_format
+        data_format = f"{effective_format}" if effective_format else ""
         return f"data:{self.mime_type or ''}{parameters};{data_format},{self._data_str()}"
 
     def __eq__(self, value: object) -> bool:
@@ -168,12 +208,14 @@ class DataUri(KernelBaseModel, validate_assignment=True):
 
     def _data_str(self) -> str:
         """Return the data as a string."""
+        is_base64 = self._effective_data_format is not None and self._effective_data_format.lower() == "base64"
         if self.data_array is not None:
-            if self.data_format and self.data_format.lower() == "base64":
-                return base64.b64encode(self.data_array.tobytes()).decode("utf-8")
-            return self.data_array.tobytes().decode("utf-8")
+            raw_bytes = self.data_array.tobytes()
+            if is_base64:
+                return base64.b64encode(raw_bytes).decode("utf-8")
+            return raw_bytes.decode("utf-8")
         if self.data_bytes is not None:
-            if self.data_format and self.data_format.lower() == "base64":
+            if is_base64:
                 return base64.b64encode(self.data_bytes).decode("utf-8")
             return self.data_bytes.decode("utf-8")
         return ""
