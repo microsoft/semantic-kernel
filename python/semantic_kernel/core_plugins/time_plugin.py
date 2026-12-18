@@ -6,6 +6,9 @@ from semantic_kernel.exceptions import FunctionExecutionException
 from semantic_kernel.functions.kernel_function_decorator import kernel_function
 from semantic_kernel.kernel_pydantic import KernelBaseModel
 
+# English week day names, indexed like datetime.date.weekday() (Monday is 0).
+_WEEK_DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
 
 class TimePlugin(KernelBaseModel):
     """TimePlugin provides a set of functions to get the current time and date.
@@ -196,7 +199,7 @@ class TimePlugin(KernelBaseModel):
         """Get the date of the last day matching the supplied day name.
 
         Args:
-            day_name: The day name to match with.
+            day_name: The English day name to match with, in any case.
 
         Returns:
             The date of the matching day.
@@ -204,12 +207,17 @@ class TimePlugin(KernelBaseModel):
         Example:
              {{time.date_matching_last_day_name $input}} => Sunday, 7 May, 2023
         """
+        normalized_day_name = day_name.strip().lower()
+        if normalized_day_name not in _WEEK_DAY_NAMES:
+            raise FunctionExecutionException("day_name is not recognized")
+        week_day = _WEEK_DAY_NAMES.index(normalized_day_name)
+
         d = datetime.date.today()
-        for i in range(1, 8):
+        for _ in range(1, 8):
             d = d - datetime.timedelta(days=1)
-            if d.strftime("%A") == day_name:
-                return d.strftime("%A, %d %B, %Y")
-        raise FunctionExecutionException("day_name is not recognized")
+            if d.weekday() == week_day:
+                break
+        return d.strftime("%A, %d %B, %Y")
 
     @kernel_function(description="Get the seconds on the current minute")
     def second(self) -> str:
