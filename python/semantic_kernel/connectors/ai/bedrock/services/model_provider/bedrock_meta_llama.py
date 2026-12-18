@@ -21,7 +21,7 @@ def get_text_completion_request_body(prompt: str, settings: BedrockTextPromptExe
     return remove_none_recursively({
         "prompt": prompt,
         "temperature": settings.temperature,
-        "topP": settings.top_p,
+        "top_p": settings.top_p,
         "max_gen_len": settings.max_tokens,
     })
 
@@ -36,7 +36,7 @@ def parse_text_completion_response(response: dict[str, Any], model_id: str) -> l
             metadata={
                 "usage": CompletionUsage(
                     prompt_tokens=response.get("prompt_token_count"),
-                    completion_tokens=response.get("completion_token_count"),
+                    completion_tokens=response.get("generation_token_count"),
                 )
             },
         )
