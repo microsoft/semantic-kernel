@@ -132,7 +132,7 @@ async def test_ensure_collection_deleted(vector_store: PostgresStore, mock_curso
     statement = execute_args[0]
     statement_str = statement.as_string()
 
-    assert statement_str == 'DROP TABLE "public"."test_collection" CASCADE'
+    assert statement_str == 'DROP TABLE IF EXISTS "public"."test_collection" CASCADE'
 
 
 async def test_delete_records(vector_store: PostgresStore, mock_cursor: Mock) -> None:
