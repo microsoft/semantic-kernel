@@ -88,7 +88,7 @@ faiss = [
     "faiss-cpu>=1.10.0"
 ]
 google = [
-    "google-cloud-aiplatform>=1.114,<1.134",
+    "google-cloud-aiplatform>=1.114,<2.13",
     "google-genai >= 1.51,< 3.1"
 ]
 hugging_face = [
