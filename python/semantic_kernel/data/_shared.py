@@ -134,8 +134,7 @@ def create_options(
             # one reason this could happen is if a different class is passed that has no model_dump method
             if logger:
                 logger.warning("Options are not valid. Creating new options from just kwargs.")
-        kwargs.update(additional_kwargs)
-        return options_class.model_validate(kwargs)
+        return options_class.model_validate({**additional_kwargs, **kwargs})
 
     for key, value in kwargs.items():
         if key in options.__class__.model_fields:
