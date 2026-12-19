@@ -209,6 +209,13 @@ def test_create_options():
     assert new_options.top == 1
 
 
+def test_create_options_kwargs_override_existing_options():
+    options = SearchOptions(top=3, skip=2)
+    new_options = create_options(VectorSearchOptions, options, top=1)
+    assert new_options.top == 1
+    assert new_options.skip == 2
+
+
 def test_create_options_none():
     options = None
     options_class = VectorSearchOptions
