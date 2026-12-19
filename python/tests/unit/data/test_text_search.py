@@ -16,6 +16,7 @@ from semantic_kernel.data.text_search import (
     TextSearch,
     TextSearchResult,
     create_options,
+    default_dynamic_filter_function,
 )
 from semantic_kernel.data.vector import VectorSearchOptions
 from semantic_kernel.exceptions import TextSearchException
@@ -227,6 +228,20 @@ def test_create_options_from_dict():
     assert new_options.top == 1
     # if a non SearchOptions object is passed in, it should be ignored
     assert new_options.skip == 0
+
+
+@pytest.mark.parametrize(
+    ("default_value", "expected"),
+    [(0, "lambda x: x.count == 0"), (False, "lambda x: x.count == False"), ("", "lambda x: x.count == ''")],
+)
+def test_default_dynamic_filter_uses_falsy_default_values(default_value, expected):
+    parameters = [KernelParameterMetadata(name="count", default_value=default_value)]
+    assert default_dynamic_filter_function(parameters=parameters) == expected
+
+
+def test_default_dynamic_filter_skips_none_default_value():
+    parameters = [KernelParameterMetadata(name="count", default_value=None)]
+    assert default_dynamic_filter_function(parameters=parameters) is None
 
 
 def test_public_create_functions_search():
