@@ -111,6 +111,12 @@ class KernelArguments(dict):
         """Serializes the KernelArguments to a JSON string."""
         data = dict(self)
         if include_execution_settings and self.execution_settings:
+            if "execution_settings" in data:
+                raise ValueError(
+                    "Cannot include execution settings in the serialized output because an argument "
+                    "named execution_settings already exists. Rename that argument or call dumps "
+                    "without include_execution_settings."
+                )
             data["execution_settings"] = self.execution_settings
 
         def default(obj):

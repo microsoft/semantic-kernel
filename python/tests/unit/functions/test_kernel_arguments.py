@@ -179,3 +179,19 @@ def test_kernel_arguments_ror_operator_with_invalid_type(lhs):
     """Test the __ror__ operator with an invalid type raises TypeError."""
     with pytest.raises(TypeError):
         lhs | KernelArguments()
+
+
+def test_kernel_arguments_dumps_rejects_execution_settings_name_collision():
+    kargs = KernelArguments(
+        settings=PromptExecutionSettings(service_id="test"),
+        execution_settings="user value",
+    )
+    with pytest.raises(ValueError, match="execution_settings"):
+        kargs.dumps(include_execution_settings=True)
+    # Without the flag the user argument is serialized as-is.
+    assert kargs.dumps() == '{"execution_settings": "user value"}'
+
+
+def test_kernel_arguments_dumps_includes_execution_settings():
+    kargs = KernelArguments(settings=PromptExecutionSettings(service_id="test"), input=10)
+    assert '"execution_settings"' in kargs.dumps(include_execution_settings=True)
