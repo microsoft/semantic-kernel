@@ -2,6 +2,7 @@
 
 import logging
 
+import pytest
 from pytest import mark, raises
 
 from semantic_kernel.exceptions import NamedArgBlockSyntaxError
@@ -29,6 +30,22 @@ def test_init_with_val():
     assert named_arg_block.name == "test"
     assert named_arg_block.value.value == "test_val"
     assert isinstance(named_arg_block.value, ValBlock)
+
+
+@mark.parametrize(
+    ("content", "expected"),
+    [
+        ("test='2^10'", "2^10"),
+        ('test="it\'s"', "it's"),
+        ("test='a\"b'", 'a"b'),
+    ],
+    ids=["caret", "single_quote_in_double", "double_quote_in_single"],
+)
+def test_init_with_val_special_chars(content, expected):
+    # A quoted named-arg value may contain a caret or the other quote character;
+    # the value char class wrongly excluded them, raising NamedArgBlockSyntaxError.
+    named_arg_block = NamedArgBlock(content=content)
+    assert named_arg_block.value.value == expected
 
 
 def test_type_property():
@@ -113,3 +130,13 @@ def test_it_renders_to_value():
     target = NamedArgBlock(content="  a='var' \n ")
     result = target.render(Kernel(), None)
     assert result == "var"
+
+
+def test_named_arg_block_rejects_unescaped_matching_quote():
+    # A stray matching quote must not be swallowed: arg='first'junk' is malformed and must
+    # raise rather than pass first'junk through as the value. CodeTokenizer does not
+    # quote-track named args, so the block regex has to catch it.
+    with pytest.raises(NamedArgBlockSyntaxError):
+        NamedArgBlock(content="arg='first'junk'")
+    with pytest.raises(NamedArgBlockSyntaxError):
+        NamedArgBlock(content='arg="first"junk"')
