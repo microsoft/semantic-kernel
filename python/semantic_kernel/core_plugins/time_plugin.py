@@ -83,7 +83,7 @@ class TimePlugin(KernelBaseModel):
         Example:
             {{time.utcNow}} => Sunday, January 13, 2031 5:15 AM
         """
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.UTC)
         return now.strftime("%A, %B %d, %Y %I:%M %p")
 
     @kernel_function(description="Get the current time in the local time zone")
