@@ -5,11 +5,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- .NET 11 servicing packages dropped net8.0 support; keep net8.0 targets on .NET 10 servicing (10.0.16 / 10.0.405, fixed for GHSA-jhxf-6qff-p2jg) to match Microsoft.Extensions.AI 11.1.0's own net8.0 dependency graph. -->
     <NetServicingVersion>11.0.1</NetServicingVersion>
-    <NetServicingVersion Condition="'$(TargetFramework)' == 'net8.0'">10.0.16</NetServicingVersion>
     <SourceLinkVersion>11.0.101</SourceLinkVersion>
-    <SourceLinkVersion Condition="'$(TargetFramework)' == 'net8.0'">10.0.405</SourceLinkVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Aspire.Azure.AI.OpenAI" Version="13.6.5-preview.1.26559.7" />

@@ -4,7 +4,7 @@
     <!-- THIS PROPERTY GROUP MUST COME FIRST -->
     <AssemblyName>Microsoft.SemanticKernel.Connectors.Google</AssemblyName>
     <RootNamespace>$(AssemblyName)</RootNamespace>
-    <TargetFrameworks>net11.0;net10.0;net8.0;netstandard2.0</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;netstandard2.0</TargetFrameworks>
     <VersionSuffix>alpha</VersionSuffix>
     <!-- Suppress CS0618 inside this deprecated connector package where internal code and wrappers reference its own obsolete public types. -->
     <NoWarn>$(NoWarn);SKEXP0001;CS0618</NoWarn>
@@ -25,7 +25,7 @@
     <ProjectReference Include="..\..\SemanticKernel.Core\SemanticKernel.Core.csproj" />
   </ItemGroup>
 
-  <ItemGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+  <ItemGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">
     <PackageReference Include="Google.GenAI" />
     <PackageReference Include="Google.Apis.Auth" />
   </ItemGroup>
