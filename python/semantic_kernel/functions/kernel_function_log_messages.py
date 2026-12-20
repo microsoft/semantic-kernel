@@ -40,7 +40,7 @@ class KernelFunctionLogMessages:
             logger.debug("Function result: None")
 
     @staticmethod
-    def log_function_error(logger: Logger, error: Exception):
+    def log_function_error(logger: Logger, error: BaseException):
         """Log message when a kernel function fails."""
         logger.error("Function failed. Error type: %s.", type(error).__name__)
 
