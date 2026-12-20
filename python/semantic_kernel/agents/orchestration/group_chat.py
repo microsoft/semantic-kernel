@@ -152,6 +152,17 @@ class GroupChatManager(KernelBaseModel, ABC):
 
     human_response_function: Callable[[ChatHistory], Awaitable[ChatMessageContent] | ChatMessageContent] | None = None
 
+    def _reset(self) -> None:
+        """Reset the per-run state.
+
+        Every invocation of the orchestration runs on its own shallow copy of the manager and calls
+        this method on the copy before the run starts. The copy shares every other attribute with
+        the original manager (for example a chat completion service). A custom manager that keeps
+        mutable per-run state must override this method, call `super()._reset()` and assign new
+        objects (`self.notes = []`) instead of changing the shared ones in place (`self.notes.clear()`).
+        """
+        self.current_round = 0
+
     @abstractmethod
     async def should_request_user_input(self, chat_history: ChatHistory) -> BooleanResult:
         """Check if the group chat should request user input.
@@ -211,6 +222,11 @@ class RoundRobinGroupChatManager(GroupChatManager):
     """A round-robin group chat manager."""
 
     current_index: int = 0
+
+    @override
+    def _reset(self) -> None:
+        super()._reset()
+        self.current_index = 0
 
     @override
     async def should_request_user_input(self, chat_history: ChatHistory) -> BooleanResult:
@@ -487,11 +503,18 @@ class GroupChatOrchestration(OrchestrationBase[TIn, TOut]):
         result_callback: Callable[[DefaultTypeAlias], Awaitable[None]] | None = None,
     ) -> None:
         """Register the group chat manager."""
+        # Every invocation gets its own copy of the manager with fresh per-run state (round count,
+        # round-robin position). Runs of the same orchestration, including runs that overlap,
+        # then never share or reset each other's state. The copy is shallow on purpose: services
+        # and clients held by a custom manager stay shared, and `_reset()` renews the per-run state.
+        manager = self._manager.model_copy()
+        manager._reset()
+
         await GroupChatManagerActor.register(
             runtime,
             self._get_manager_actor_type(internal_topic_type),
             lambda: GroupChatManagerActor(
-                self._manager,
+                manager,
                 internal_topic_type=internal_topic_type,
                 participant_descriptions={agent.name: agent.description for agent in self._members},  # type: ignore[misc]
                 exception_callback=exception_callback,
