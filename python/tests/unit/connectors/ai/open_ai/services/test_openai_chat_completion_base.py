@@ -734,6 +734,48 @@ async def test_scmc_structured_output_no_fcc(
 
 
 @patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
+async def test_scmc_refusal(
+    mock_create,
+    kernel: Kernel,
+    chat_history: ChatHistory,
+    openai_unit_test_env,
+):
+    chunks = [
+        ChatCompletionChunk(
+            id="test_id",
+            choices=[ChunkChoice(index=0, delta=delta, finish_reason=finish_reason)],
+            created=0,
+            model="test",
+            object="chat.completion.chunk",
+        )
+        for delta, finish_reason in [
+            (ChunkChoiceDelta(role="assistant", content=None, refusal=""), None),
+            (ChunkChoiceDelta(refusal="I'm sorry, I cannot "), None),
+            (ChunkChoiceDelta(refusal="assist with that request."), None),
+            (ChunkChoiceDelta(), "stop"),
+        ]
+    ]
+    stream = MagicMock(spec=AsyncStream)
+    stream.__aiter__.return_value = chunks
+    mock_create.return_value = stream
+    chat_history.add_user_message("hello world")
+    complete_prompt_execution_settings = OpenAIChatPromptExecutionSettings(service_id="test_service_id")
+
+    openai_chat_completion = OpenAIChatCompletion()
+    messages = [
+        msg
+        async for msg in openai_chat_completion.get_streaming_chat_message_content(
+            chat_history=chat_history,
+            settings=complete_prompt_execution_settings,
+            kernel=kernel,
+            arguments=KernelArguments(),
+        )
+    ]
+    full_message = reduce(operator.add, messages)
+    assert full_message.content == "I'm sorry, I cannot assist with that request."
+
+
+@patch.object(AsyncChatCompletions, "create", new_callable=AsyncMock)
 async def test_scmc_function_call_behavior(
     mock_create,
     kernel: Kernel,

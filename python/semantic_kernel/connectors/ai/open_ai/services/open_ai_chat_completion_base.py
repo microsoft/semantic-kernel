@@ -205,6 +205,8 @@ class OpenAIChatCompletionBase(OpenAIHandler, ChatCompletionClientBase):
         items.extend(self._get_function_call_from_chat_choice(choice))
         if choice.delta and choice.delta.content is not None:
             items.append(StreamingTextContent(choice_index=choice.index, text=choice.delta.content))
+        elif choice.delta and getattr(choice.delta, "refusal", None):
+            items.append(StreamingTextContent(choice_index=choice.index, text=choice.delta.refusal))
         return StreamingChatMessageContent(
             choice_index=choice.index,
             inner_content=chunk,
