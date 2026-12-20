@@ -1,5 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from enum import Enum
+from typing import Annotated
+
 import pytest
 
 from semantic_kernel.agents.bedrock.action_group_utils import (
@@ -12,6 +15,7 @@ from semantic_kernel.agents.bedrock.action_group_utils import (
 )
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
 from semantic_kernel.contents.function_result_content import FunctionResultContent
+from semantic_kernel.functions.kernel_function_decorator import kernel_function
 from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMetadata
 from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterMetadata
 from semantic_kernel.kernel import Kernel
@@ -75,6 +79,100 @@ def test_kernel_function_parameter_type_to_bedrock_function_parameter_type_inval
         f"Allowed types are {BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}.",
     ):
         kernel_function_parameter_type_to_bedrock_function_parameter_type(schema_data)
+
+
+@pytest.mark.parametrize(
+    ("schema_data", "expected"),
+    [
+        ({"type": ["string", "null"]}, "string"),
+        ({"type": ["null", "integer"]}, "integer"),
+        ({"type": ["string", "string", "null"]}, "string"),
+    ],
+)
+def test_kernel_function_parameter_type_nullable_single_type(schema_data, expected):
+    assert kernel_function_parameter_type_to_bedrock_function_parameter_type(schema_data) == expected
+
+
+@pytest.mark.parametrize(
+    "type_value",
+    [
+        ["string", "integer"],
+        ["string", "integer", "null"],
+        ["object", "null"],
+        ["null"],
+        [],
+        ["string"],
+        "null",
+        [["string"], "null"],
+        {"nested": "dict"},
+    ],
+)
+def test_kernel_function_parameter_type_rejects_unsupported_unions(type_value):
+    with pytest.raises(ValueError, match="is not allowed in bedrock function parameter type"):
+        kernel_function_parameter_type_to_bedrock_function_parameter_type({"type": type_value})
+
+
+def test_kernel_function_to_bedrock_function_schema_with_enums():
+    class NullableStatus(Enum):
+        ACTIVE = "active"
+        NONE = None
+
+    class NullableCode(Enum):
+        NONE = None
+        OK = 200
+
+    class MixedValue(Enum):
+        TEXT = "a"
+        NUMBER = 1
+
+    class MixedNullableValue(Enum):
+        TEXT = "a"
+        NUMBER = 1
+        NONE = None
+
+    class OnlyNull(Enum):
+        NONE = None
+
+    class EnumPlugin:
+        @kernel_function(name="set_status")
+        def set_status(
+            self,
+            status: Annotated[NullableStatus, "Nullable string enum"],
+            code: Annotated[NullableCode, "Nullable int enum"],
+        ) -> str:
+            return f"{status}:{code}"
+
+    kernel = Kernel()
+    kernel.add_plugin(EnumPlugin(), plugin_name="enum_plugin")
+    config = FunctionChoiceBehavior.Auto().get_config(kernel)
+
+    result = kernel_function_to_bedrock_function_schema(config)
+    assert result == {
+        "functions": [
+            {
+                "name": "enum_plugin-set_status",
+                "parameters": {
+                    "status": {"description": "Nullable string enum", "type": "string", "required": True},
+                    "code": {"description": "Nullable int enum", "type": "integer", "required": True},
+                },
+                "requireConfirmation": "DISABLED",
+            }
+        ]
+    }
+
+    for enum_type in (MixedValue, MixedNullableValue, OnlyNull):
+
+        class UnsupportedEnumPlugin:
+            @kernel_function(name="bad_enum")
+            def bad_enum(self, value: enum_type) -> str:  # type: ignore[valid-type]
+                return str(value)
+
+        bad_kernel = Kernel()
+        bad_kernel.add_plugin(UnsupportedEnumPlugin(), plugin_name="bad_plugin")
+        bad_config = FunctionChoiceBehavior.Auto().get_config(bad_kernel)
+
+        with pytest.raises(ValueError, match="is not allowed in bedrock function parameter type"):
+            kernel_function_to_bedrock_function_schema(bad_config)
 
 
 def test_parse_return_control_payload():
