@@ -41,7 +41,7 @@ class KernelFunctionSelectionStrategy(SelectionStrategy):
     arguments: KernelArguments | None = None
     function: KernelFunction
     kernel: Kernel
-    result_parser: Callable[..., str] = Field(default_factory=lambda: (lambda result: str(result).strip()))
+    result_parser: Callable[..., str] = Field(default_factory=lambda: lambda result: str(result).strip())
     history_reducer: ChatHistoryReducer | None = None
 
     @override
@@ -65,26 +65,16 @@ class KernelFunctionSelectionStrategy(SelectionStrategy):
                 history = reduced_history.messages
 
         original_arguments = self.arguments or KernelArguments()
-        execution_settings = original_arguments.execution_settings or {}
+        if "settings" in original_arguments:
+            # A settings key in the mapping takes precedence over constructor settings.
+            original_arguments = KernelArguments(**original_arguments)
 
         messages = [message.to_dict(role_key="role", content_key="content") for message in history]
 
-        filtered_arguments = {
+        arguments = original_arguments | {
             self.agent_variable_name: ",".join(agent.name for agent in agents),
             self.history_variable_name: messages,
         }
-
-        extracted_settings = {key: setting.model_dump() for key, setting in execution_settings.items()}
-
-        combined_arguments = {
-            **original_arguments,
-            **extracted_settings,
-            **{k: v for k, v in filtered_arguments.items()},
-        }
-
-        arguments = KernelArguments(
-            **combined_arguments,
-        )
 
         logger.info(
             f"Kernel Function Selection Strategy next method called, "
