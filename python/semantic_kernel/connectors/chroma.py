@@ -12,6 +12,7 @@ from chromadb.api.collection_configuration import CreateCollectionConfiguration,
 from chromadb.api.types import EmbeddingFunction, Space
 from chromadb.config import Settings
 from chromadb.errors import NotFoundError
+from pydantic import BaseModel
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
 from semantic_kernel.data.vector import (
@@ -214,12 +215,21 @@ class ChromaCollection(
 
         Dict and dataclass records arrive keyed by storage name, pydantic models keyed by field name.
         """
-        keyed = dict(record)
-        for field in self.definition.fields:
-            storage_name = field.storage_name or field.name
-            if storage_name != field.name and storage_name not in keyed and field.name in keyed:
-                keyed[storage_name] = keyed.pop(field.name)
-        return keyed
+        if (
+            not self.definition.to_dict
+            and isinstance(self.record_type, type)
+            and issubclass(self.record_type, BaseModel)
+        ):
+            keyed: dict[str, Any] = {}
+            field_names = {field.name for field in self.definition.fields}
+            for field in self.definition.fields:
+                if field.name in record:
+                    keyed[field.storage_name or field.name] = record[field.name]
+            for key, value in record.items():
+                if key not in field_names and key not in keyed:
+                    keyed[key] = value
+            return keyed
+        return dict(record)
 
     @override
     def _serialize_dicts_to_store_models(self, records: Sequence[dict[str, Any]], **kwargs: Any) -> Sequence[Any]:

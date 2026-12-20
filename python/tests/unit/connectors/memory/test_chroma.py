@@ -247,3 +247,78 @@ async def test_storage_names_round_trip(record_type, key_storage_name):
         assert [as_dict(r.record)["id"] async for r in results.results] == ["k1"]
     finally:
         await collection.ensure_collection_deleted()
+
+
+@dataclass
+class CollidingDataclass:
+    id: str
+    code: str
+    vector: list[float] | None = None
+
+
+class CollidingModel(BaseModel):
+    id: str
+    code: str
+    vector: list[float] | None = None
+
+
+@pytest.mark.parametrize("record_type", [dict, CollidingDataclass, CollidingModel])
+async def test_colliding_storage_names_round_trip(record_type):
+    """Ensure a field's storage_name matching another field's declared name does not collide."""
+    definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str", storage_name="code"),
+            VectorStoreField("data", name="code", type="str", storage_name="description", is_indexed=True),
+            VectorStoreField("vector", name="vector", dimensions=2, type="float", storage_name="doc_vector"),
+        ]
+    )
+
+    def make(record_id: str, code: str, vector: list[float]):
+        values = {"id": record_id, "code": code, "vector": vector}
+        return values if record_type is dict else record_type(**values)
+
+    def as_dict(record):
+        if isinstance(record, dict):
+            values = dict(record)
+        else:
+            values = dict(vars(record)) if record_type is CollidingDataclass else record.model_dump()
+        if values.get("vector") is not None:
+            values["vector"] = [float(x) for x in values["vector"]]
+        return values
+
+    collection = ChromaCollection(
+        record_type=record_type,
+        definition=definition,
+        collection_name=f"test-{uuid.uuid4().hex}",
+        client=chromadb.EphemeralClient(),
+    )
+    await collection.ensure_collection_exists()
+    try:
+        await collection.upsert([make("k1", "a", [1.0, 0.0]), make("k2", "b", [0.0, 1.0])])
+
+        stored = as_dict(await collection.get("k1", include_vectors=True))
+        assert stored == {"id": "k1", "code": "a", "vector": [1.0, 0.0]}
+
+        results = await collection.search(vector=[0.0, 1.0], filter="lambda x: x.description == 'a'")
+        assert [as_dict(r.record)["id"] async for r in results.results] == ["k1"]
+    finally:
+        await collection.ensure_collection_deleted()
+
+
+def test_storage_keyed_swapped_pydantic_field_names():
+    """Ensure swapped storage names on a Pydantic model map simultaneously without overwriting."""
+    definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str", storage_name="code"),
+            VectorStoreField("data", name="code", type="str", storage_name="id"),
+            VectorStoreField("vector", name="vector", dimensions=2, type="float"),
+        ]
+    )
+    collection = ChromaCollection(
+        record_type=CollidingModel,
+        definition=definition,
+        collection_name=f"test-{uuid.uuid4().hex}",
+        client=chromadb.EphemeralClient(),
+    )
+    result = collection._storage_keyed({"id": "k1", "code": "a", "vector": [1.0, 0.0]})
+    assert result == {"code": "k1", "id": "a", "vector": [1.0, 0.0]}
