@@ -1022,3 +1022,106 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_load_tools_propagates_discovery_errors():
+    from mcp.shared.exceptions import McpError
+
+    plugin = MCPSsePlugin(name="test", url="http://localhost:8080/sse", load_tools=True, load_prompts=False)
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = RuntimeError("transport failed")
+    plugin.session = session
+
+    with pytest.raises(RuntimeError, match="transport failed"):
+        await plugin.load_tools()
+
+    session.list_tools.side_effect = McpError(types.ErrorData(code=types.INTERNAL_ERROR, message="server error"))
+    with pytest.raises(McpError):
+        await plugin.load_tools()
+
+
+async def test_mcp_load_prompts_propagates_discovery_errors():
+    from mcp.shared.exceptions import McpError
+
+    plugin = MCPSsePlugin(name="test", url="http://localhost:8080/sse", load_tools=False, load_prompts=True)
+    session = AsyncMock(spec=ClientSession)
+    session.list_prompts.side_effect = RuntimeError("transport failed")
+    plugin.session = session
+
+    with pytest.raises(RuntimeError, match="transport failed"):
+        await plugin.load_prompts()
+
+    session.list_prompts.side_effect = McpError(types.ErrorData(code=types.INTERNAL_ERROR, message="server error"))
+    with pytest.raises(McpError):
+        await plugin.load_prompts()
+
+
+async def test_mcp_tolerates_method_not_found_for_optional_discovery():
+    from mcp.shared.exceptions import McpError
+
+    plugin = MCPSsePlugin(name="test", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = McpError(types.ErrorData(code=types.METHOD_NOT_FOUND, message="Method not found"))
+    session.list_prompts.side_effect = McpError(
+        types.ErrorData(code=types.METHOD_NOT_FOUND, message="Method not found")
+    )
+    plugin.session = session
+
+    await plugin.load_tools()
+    await plugin.load_prompts()
+
+
+async def test_mcp_connect_propagates_discovery_failure():
+    from semantic_kernel.exceptions import FunctionExecutionException
+
+    session = AsyncMock(spec=ClientSession)
+    session._request_id = 1
+    session.list_tools.side_effect = RuntimeError("transport failed")
+    plugin = MCPSsePlugin(
+        name="test",
+        url="http://localhost:8080/sse",
+        session=session,
+        load_tools=True,
+        load_prompts=False,
+    )
+
+    with pytest.raises(FunctionExecutionException) as exc_info:
+        await plugin.connect()
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert "transport failed" in str(exc_info.value.__cause__)
+    await plugin.close()
+
+
+async def test_mcp_notification_refresh_failure_logs_and_keeps_existing_registrations(caplog):
+    plugin = MCPSsePlugin(name="test", url="http://localhost:8080/sse")
+    session = AsyncMock(spec=ClientSession)
+    session.list_tools.side_effect = [
+        ListToolsResult(tools=[Tool(name="existing_tool", description="ok", inputSchema={})]),
+        RuntimeError("refresh tools failed"),
+    ]
+    session.list_prompts.side_effect = [
+        types.ListPromptsResult(prompts=[types.Prompt(name="existing_prompt", description="ok", arguments=[])]),
+        RuntimeError("refresh prompts failed"),
+    ]
+    plugin.session = session
+
+    await plugin.load_tools()
+    await plugin.load_prompts()
+    assert hasattr(plugin, "existing_tool")
+    assert hasattr(plugin, "existing_prompt")
+
+    tools_notification = types.ServerNotification(
+        types.ToolListChangedNotification(method="notifications/tools/list_changed")
+    )
+    prompts_notification = types.ServerNotification(
+        types.PromptListChangedNotification(method="notifications/prompts/list_changed")
+    )
+
+    with caplog.at_level(logging.ERROR, logger="semantic_kernel.connectors.mcp"):
+        await plugin.message_handler(tools_notification)
+        await plugin.message_handler(prompts_notification)
+
+    assert hasattr(plugin, "existing_tool")
+    assert hasattr(plugin, "existing_prompt")
+    assert "Failed to reload MCP tools after list_changed notification." in caplog.text
+    assert "Failed to reload MCP prompts after list_changed notification." in caplog.text
