@@ -70,6 +70,6 @@
 
 | Provider | Service | Constructor Settings | Environment Variable | Required? | Settings Class |
 | --- | --- | --- | --- | --- | --- |
-| Brave | [BraveSearch](../../../semantic_kernel/connectors/brave.py) | api_key | BRAVE_API_KEY | No | [BraveSettings](../../../semantic_kernel/connectors/brave.py) |
-| Google Search | [GoogleSearch](../../../semantic_kernel/connectors/google_search.py) | api_key, <br> search_engine_id | GOOGLE_SEARCH_API_KEY, <br> GOOGLE_SEARCH_ENGINE_ID | No, <br> No | [GoogleSearchSettings](../../../semantic_kernel/connectors/google_search.py) |
+| Brave | [BraveSearch](../../../semantic_kernel/connectors/brave.py) | api_key | BRAVE_API_KEY | Yes | [BraveSettings](../../../semantic_kernel/connectors/brave.py) |
+| Google Search | [GoogleSearch](../../../semantic_kernel/connectors/google_search.py) | api_key, <br> search_engine_id | GOOGLE_SEARCH_API_KEY, <br> GOOGLE_SEARCH_ENGINE_ID | Yes, <br> No | [GoogleSearchSettings](../../../semantic_kernel/connectors/google_search.py) |
 | Azure Container Apps Sessions | [ACASessionsPlugin](../../../semantic_kernel/core_plugins/sessions_python_tool/sessions_python_plugin.py) | pool_management_endpoint | ACA_POOL_MANAGEMENT_ENDPOINT | Yes | [ACASessionsSettings](../../../semantic_kernel/core_plugins/sessions_python_tool/sessions_python_settings.py) |
