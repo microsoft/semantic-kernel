@@ -17,7 +17,7 @@ The sample shows:
 ## Installing Prerequisites
 
 - A self-signed certificate to enable HTTPS use in development, see [dotnet dev-certs](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-dev-certs)
-- .NET 10.0 or later
+- .NET 11.0 SDK or later (plus the .NET 10.0 ASP.NET Core runtime to run the external `TestOAuthServer`, which targets `net10.0;net9.0;net8.0`)
 - A running TestOAuthServer (for OAuth authentication), see [Start the Test OAuth Server](https://github.com/modelcontextprotocol/csharp-sdk/tree/main/samples/ProtectedMCPClient#step-1-start-the-test-oauth-server)
 - A running ProtectedMCPServer (for MCP services), see [Start the Protected MCP Server](https://github.com/modelcontextprotocol/csharp-sdk/tree/main/samples/ProtectedMCPClient#step-2-start-the-protected-mcp-server)
  

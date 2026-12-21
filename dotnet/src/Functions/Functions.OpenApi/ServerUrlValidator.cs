@@ -24,15 +24,17 @@ internal static class ServerUrlValidator
     /// <param name="url">The fully resolved request URL to validate.</param>
     /// <param name="options">The validation policy. If <see langword="null"/>, the secure
     /// default policy (https-only and private/loopback/link-local IPs blocked) is applied.</param>
-    /// <param name="cancellationToken">Cancellation token for the asynchronous DNS resolution.</param>
     /// <param name="dnsResolver">Optional DNS resolver for testing. When <see langword="null"/>,
     /// <see cref="Dns.GetHostAddressesAsync(string)"/> is used.</param>
+    /// <param name="cancellationToken">Cancellation token for the asynchronous DNS resolution.</param>
     /// <returns>The validated DNS addresses to bind to the connection, or an empty array when DNS validation is bypassed.</returns>
+    /// <exception cref="PlatformNotSupportedException">The URL has a hostname that must be validated,
+    /// and the current target cannot bind HTTP connections to validated addresses.</exception>
     public static async Task<IPAddress[]> ValidateAsync(
         Uri url,
         RestApiOperationServerUrlValidationOptions? options,
-        CancellationToken cancellationToken = default,
-        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null,
+        CancellationToken cancellationToken = default)
     {
         if (url is null)
         {
@@ -72,11 +74,26 @@ internal static class ServerUrlValidator
             return [];
         }
 
+#if !NET
+        // This target cannot bind the connection to the addresses validated below, and the
+        // HTTP client would resolve the hostname again when sending the request.
+        if (url.HostNameType is not (UriHostNameType.IPv4 or UriHostNameType.IPv6))
+        {
+            throw new PlatformNotSupportedException(
+                $"The request URI '{url}' is not allowed: requests to hostnames require a .NET target that supports " +
+                "binding HTTP connections to validated addresses. To allow this URL, add it to " +
+                $"{nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowedBaseUrls)} " +
+                $"or set {nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowPrivateNetworkAccess)} = true.");
+        }
+#endif
+
         return await PublicNetworkAddressValidator.ValidateAsync(
-            url, cancellationToken, dnsResolver,
+            url,
+            dnsResolver,
             "To allow this URL, add it to " +
             $"{nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowedBaseUrls)} " +
-            $"or set {nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowPrivateNetworkAccess)} = true.").ConfigureAwait(false);
+            $"or set {nameof(RestApiOperationServerUrlValidationOptions)}.{nameof(RestApiOperationServerUrlValidationOptions.AllowPrivateNetworkAccess)} = true.",
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static bool TryMatchAllowedBaseUrl(Uri url, IReadOnlyList<Uri>? allowedBaseUrls)

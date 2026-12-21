@@ -1,73 +1,33 @@
+# Pull request title prefixes are handled by label-pr.yml, which also runs for labeled PRs.
+
 name: Label title prefix
 on:
   issues:
     types: [labeled]
-  pull_request_target:
-    types: [labeled]
+
+permissions: {}
 
 jobs:
   add_title_prefix:
-    name: "Issue/PR: add title prefix"
+    name: "Issue: add title prefix"
     continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       issues: write
-      pull-requests: write
 
     steps:
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        name: "Issue/PR: update title"
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sparse-checkout: .github/scripts
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        name: "Issue: update title"
+        with:
+          github-token: ${{ github.token }}
           script: |
-            let prefixLabels = {
-              "python": "Python",
-              "java": "Java",
-              ".NET": ".Net"
-            };
-
-            function addTitlePrefix(title, prefix)
-            {
-              // Update the title based on the label and prefix
-              // Check if the title starts with the prefix (case-sensitive)
-              if (!title.startsWith(prefix + ": ")) {
-                // If not, check if the first word is the label (case-insensitive)
-                if (title.match(new RegExp(`^${prefix}`, 'i'))) {
-                  // If yes, replace it with the prefix (case-sensitive)
-                  title = title.replace(new RegExp(`^${prefix}`, 'i'), prefix);
-                } else {
-                  // If not, prepend the prefix to the title
-                  title = prefix + ": " + title;
-                }
-              }
-
-              return title;
-            }
-
-            labelAdded = context.payload.label.name
-
-            // Check if the issue or PR has the label
-            if (labelAdded in prefixLabels) {
-              let prefix = prefixLabels[labelAdded];
-              switch(context.eventName) {
-                case 'issues':
-                  github.rest.issues.update({
-                    issue_number: context.issue.number,
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    title: addTitlePrefix(context.payload.issue.title, prefix)
-                  });
-                  break
-
-                case 'pull_request_target':
-                  github.rest.pulls.update({
-                    pull_number: context.issue.number,
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    title: addTitlePrefix(context.payload.pull_request.title, prefix)
-                  });
-                  break
-                default:
-                  core.setFailed('Unrecognited eventName: ' + context.eventName);
-              }
-            }
+            const { syncTitleFromLabels } = require('./.github/scripts/title_prefix.js');
+            await syncTitleFromLabels({ github, context, core, kind: 'issue', number: context.issue.number });

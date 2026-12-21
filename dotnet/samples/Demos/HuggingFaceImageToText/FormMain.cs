@@ -157,7 +157,7 @@ public partial class FormMain : Form
         using var memoryStream = new MemoryStream();
 
         // Save the image to the MemoryStream, using PNG format for example
-        image.Save(memoryStream, GetImageFormat(fileName));
+        image!.Save(memoryStream, GetImageFormat(fileName));
 
         // Optionally, reset the position of the MemoryStream to the beginning
         memoryStream.Position = 0;

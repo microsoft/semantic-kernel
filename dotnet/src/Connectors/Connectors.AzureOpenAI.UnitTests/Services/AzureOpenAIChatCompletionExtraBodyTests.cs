@@ -116,6 +116,6 @@ public sealed class AzureOpenAIChatCompletionExtraBodyTests : IDisposable
     private static JsonElement ParseRequestBody(byte[] requestContent)
     {
         var json = Encoding.UTF8.GetString(requestContent);
-        return JsonDocument.Parse(json).RootElement;
+        return JsonElement.Parse(json);
     }
 }
