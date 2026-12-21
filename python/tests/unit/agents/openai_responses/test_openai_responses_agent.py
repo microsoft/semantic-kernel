@@ -1,12 +1,19 @@
 # Copyright (c) Microsoft. All rights reserved.
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from openai import AsyncOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai._streaming import AsyncStream
+from openai.types.responses.response import Response
+from openai.types.responses.response_output_item_done_event import ResponseOutputItemDoneEvent
+from openai.types.responses.response_output_message import ResponseOutputMessage
+from openai.types.responses.response_output_text import ResponseOutputText
+from openai.types.responses.response_stream_event import ResponseStreamEvent
 from pydantic import BaseModel, ValidationError
 
 from semantic_kernel.agents import AgentRegistry
+from semantic_kernel.agents.open_ai.azure_responses_agent import AzureResponsesAgent
 from semantic_kernel.agents.open_ai.openai_responses_agent import OpenAIResponsesAgent, ResponsesAgentThread
 from semantic_kernel.agents.open_ai.run_polling_options import RunPollingOptions
 from semantic_kernel.contents.chat_message_content import ChatMessageContent
@@ -364,3 +371,182 @@ name: ShouldFail
 """
     with pytest.raises(AgentInitializationException, match="not registered"):
         await AgentRegistry.create_from_yaml(spec)
+
+
+def _make_completed_response(response_id: str, text: str = "Got it") -> Response:
+    response = MagicMock(spec=Response)
+    response.id = response_id
+    response.status = "completed"
+    response.error = None
+    response.incomplete_details = None
+    response.created_at = 10303039393
+    response.usage = None
+    response.output = [
+        ResponseOutputMessage(
+            id=f"msg_{response_id}",
+            content=[ResponseOutputText(annotations=[], text=text, type="output_text")],
+            role="assistant",
+            status="completed",
+            type="message",
+        )
+    ]
+    return response
+
+
+def _extract_input_texts(input_payload: list[dict]) -> list[str]:
+    texts: list[str] = []
+    for item in input_payload:
+        content = item.get("content")
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict) and "text" in part:
+                    texts.append(part["text"])
+    return texts
+
+
+async def test_openai_responses_agent_store_disabled_does_not_duplicate_current_turn():
+    captured_inputs: list[list[str]] = []
+    call_count = 0
+
+    async def fake_create(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        assert kwargs.get("previous_response_id") is None
+        return _make_completed_response(f"resp_{call_count}", "Got it")
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    first = await agent.get_response(messages="First")
+    await agent.get_response(messages=["Repeat", "Repeat"], thread=first.thread)
+
+    assert captured_inputs == [
+        ["First"],
+        ["First", "Got it", "Repeat", "Repeat"],
+    ]
+
+
+async def test_openai_responses_agent_invoke_store_disabled_does_not_duplicate_current_turn():
+    captured_inputs: list[list[str]] = []
+    call_count = 0
+
+    async def fake_create(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        return _make_completed_response(f"resp_{call_count}", "Got it")
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    thread = None
+    async for item in agent.invoke(messages="First"):
+        thread = item.thread
+
+    async for _ in agent.invoke(messages=["Repeat", "Repeat"], thread=thread):
+        pass
+
+    assert captured_inputs == [
+        ["First"],
+        ["First", "Got it", "Repeat", "Repeat"],
+    ]
+
+
+async def test_openai_responses_agent_invoke_stream_store_disabled_does_not_duplicate_current_turn():
+    captured_inputs: list[list[str]] = []
+
+    class MockStream(AsyncStream[ResponseStreamEvent]):
+        def __init__(self, events):
+            self._events = events
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+        def __aiter__(self):
+            return self._aiter()
+
+        async def _aiter(self):
+            for event in self._events:
+                yield event
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        done_event = ResponseOutputItemDoneEvent(
+            item=ResponseOutputMessage(
+                id="msg_stream_1",
+                content=[ResponseOutputText(annotations=[], text="Got it", type="output_text")],
+                role="assistant",
+                status="completed",
+                type="message",
+            ),
+            output_index=0,
+            sequence_number=0,
+            type="response.output_item.done",
+        )
+        return MockStream([done_event])
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    async for _ in agent.invoke_stream(messages="First"):
+        pass
+
+    assert captured_inputs == [["First"]]
+
+
+async def test_azure_responses_agent_store_disabled_does_not_duplicate_current_turn():
+    captured_inputs: list[list[str]] = []
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        return _make_completed_response("resp_azure_1", "Got it")
+
+    client = AsyncMock(spec=AsyncAzureOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = AzureResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    await agent.get_response(messages="First")
+
+    assert captured_inputs == [["First"]]
+
+
+async def test_openai_responses_agent_store_enabled_sends_only_new_messages_with_previous_response_id():
+    captured_calls: list[tuple[list[str], str | None]] = []
+    call_count = 0
+
+    async def fake_create(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        captured_calls.append((_extract_input_texts(kwargs["input"]), kwargs.get("previous_response_id")))
+        return _make_completed_response(f"resp_{call_count}", "Got it")
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=True)
+
+    first = await agent.get_response(messages="First")
+    await agent.get_response(messages=["Repeat", "Repeat"], thread=first.thread)
+
+    assert captured_calls == [
+        (["First"], None),
+        (["Repeat", "Repeat"], "resp_1"),
+    ]
