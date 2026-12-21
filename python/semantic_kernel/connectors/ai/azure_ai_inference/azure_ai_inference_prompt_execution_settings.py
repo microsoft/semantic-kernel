@@ -74,10 +74,7 @@ class AzureAIInferenceChatPromptExecutionSettings(AzureAIInferencePromptExecutio
                     "If response_format has type 'json_schema', 'json_schema' must be a valid dictionary."
                 )
         if isinstance(response_format, type):
-            if issubclass(response_format, BaseModel):
-                values["structured_json_response"] = True
-            else:
-                values["structured_json_response"] = True
+            values["structured_json_response"] = True
         else:
             raise ServiceInvalidExecutionSettingsError(
                 "response_format must be a dictionary, a subclass of BaseModel, a Python class/type, or None"
