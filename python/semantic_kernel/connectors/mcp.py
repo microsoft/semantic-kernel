@@ -606,6 +606,10 @@ class MCPPluginBase:
             self._mcp_registered_names[local_name] = ("tool", tool.name)
             func = kernel_function(name=local_name, description=tool.description)(partial(self.call_tool, tool.name))
             func.__kernel_function_parameters__ = _get_parameter_dicts_from_mcp_tool(tool)
+            if tool.annotations is not None:
+                annotations = tool.annotations.model_dump(exclude_none=True)
+                if annotations:
+                    func.__kernel_function_additional_metadata__ = {"mcp_tool_annotations": annotations}
             setattr(self, local_name, func)
 
     @abstractmethod

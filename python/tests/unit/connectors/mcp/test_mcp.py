@@ -1022,3 +1022,51 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_tool_annotations_preserved_on_kernel_function_metadata():
+    plugin = MCPStdioPlugin(name="test", command="echo", load_prompts=False)
+    plugin.session = AsyncMock(spec=ClientSession)
+    plugin.session.list_tools.return_value = ListToolsResult(
+        tools=[
+            Tool(
+                name="read_file",
+                description="Read a file",
+                inputSchema={},
+                annotations=types.ToolAnnotations(readOnlyHint=True),
+            ),
+            Tool(
+                name="delete_file",
+                description="Delete a file",
+                inputSchema={},
+                annotations=types.ToolAnnotations(destructiveHint=True),
+            ),
+            Tool(
+                name="empty_annotations",
+                description="Tool with empty annotations",
+                inputSchema={},
+                annotations=types.ToolAnnotations(),
+            ),
+            Tool(
+                name="no_annotations",
+                description="Tool without annotations",
+                inputSchema={},
+            ),
+        ]
+    )
+
+    await plugin.load_tools()
+    kernel = Kernel()
+    kernel.add_plugin(plugin, "test")
+
+    read_fn = kernel.get_function("test", "read_file")
+    assert read_fn.metadata.additional_properties == {"mcp_tool_annotations": {"readOnlyHint": True}}
+
+    delete_fn = kernel.get_function("test", "delete_file")
+    assert delete_fn.metadata.additional_properties == {"mcp_tool_annotations": {"destructiveHint": True}}
+
+    empty_fn = kernel.get_function("test", "empty_annotations")
+    assert empty_fn.metadata.additional_properties == {}
+
+    none_fn = kernel.get_function("test", "no_annotations")
+    assert none_fn.metadata.additional_properties == {}
