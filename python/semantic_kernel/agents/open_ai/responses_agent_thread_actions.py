@@ -173,8 +173,8 @@ class ResponsesAgentThreadActions:
 
         override_history = chat_history
         if not store_enabled:
-            # Use the thread chat history
-            override_history = ChatHistory(messages=[*thread._chat_history.messages, *chat_history.messages])
+            # Use the thread chat history, which already contains the current turn's messages
+            override_history = ChatHistory(messages=[*thread._chat_history.messages])
 
         previous_response_id = None
         if thread.store_enabled and thread.response_id:
@@ -376,8 +376,8 @@ class ResponsesAgentThreadActions:
 
         override_history = chat_history
         if not store_enabled:
-            # Use the thread chat history
-            override_history = ChatHistory(messages=[*thread._chat_history.messages, *chat_history.messages])
+            # Use the thread chat history, which already contains the current turn's messages
+            override_history = ChatHistory(messages=[*thread._chat_history.messages])
 
         previous_response_id = None
         if thread.store_enabled and thread.response_id:
