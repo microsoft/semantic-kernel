@@ -6,7 +6,7 @@ from collections.abc import Callable
 from inspect import isasyncgen, isasyncgenfunction, isawaitable, iscoroutinefunction, isgenerator, isgeneratorfunction
 from typing import Any
 
-from pydantic import Field, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 
 from semantic_kernel.exceptions import FunctionExecutionException, FunctionInitializationError
 from semantic_kernel.filters.functions.function_invocation_context import FunctionInvocationContext
@@ -16,6 +16,8 @@ from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMet
 from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterMetadata
 
 logger: logging.Logger = logging.getLogger(__name__)
+
+_BOOL_ADAPTER: TypeAdapter[bool] = TypeAdapter(bool)
 
 
 class KernelFunctionFromMethod(KernelFunction):
@@ -127,6 +129,17 @@ class KernelFunctionFromMethod(KernelFunction):
         if param_type in {Any, object, inspect._empty}:
             return value
 
+        if param_type is bool:
+            # bool(value) treats every non-empty string as True, so the string
+            # "false" would silently flip a boolean argument to True. Use
+            # pydantic's bool parsing instead, matching how boolean fields of
+            # pydantic model parameters are parsed below.
+            try:
+                return _BOOL_ADAPTER.validate_python(value)
+            except Exception as exc:
+                raise FunctionExecutionException(
+                    f"Parameter is expected to be parsed to {param_type} but is not."
+                ) from exc
         if isinstance(param_type, type) and hasattr(param_type, "model_validate"):
             try:
                 return param_type.model_validate(value)
