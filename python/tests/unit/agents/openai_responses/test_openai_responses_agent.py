@@ -364,3 +364,161 @@ name: ShouldFail
 """
     with pytest.raises(AgentInitializationException, match="not registered"):
         await AgentRegistry.create_from_yaml(spec)
+
+
+async def test_openai_responses_agent_store_disabled_does_not_duplicate_current_turn(mock_openai_client):
+    from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputText
+
+    captured_inputs: list[list[dict]] = []
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(kwargs["input"])
+        return Response(
+            id=f"resp_{len(captured_inputs)}",
+            created_at=0.0,
+            model="gpt-4.1",
+            object="response",
+            output=[
+                ResponseOutputMessage(
+                    id=f"msg_{len(captured_inputs)}",
+                    role="assistant",
+                    status="completed",
+                    type="message",
+                    content=[ResponseOutputText(text="Got it", type="output_text", annotations=[])],
+                )
+            ],
+            parallel_tool_calls=True,
+            tool_choice="auto",
+            tools=[],
+            status="completed",
+        )
+
+    mock_openai_client.responses = AsyncMock()
+    mock_openai_client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=mock_openai_client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    first = await agent.get_response(messages="First")
+    await agent.get_response(messages=["Repeat", "Repeat"], thread=first.thread)
+
+    assert [item["content"][0]["text"] for item in captured_inputs[0]] == ["First"]
+    assert [item["content"][0]["text"] for item in captured_inputs[1]] == ["First", "Got it", "Repeat", "Repeat"]
+
+
+async def test_openai_responses_agent_invoke_and_stream_store_disabled_no_duplicate(mock_openai_client):
+    from openai import AsyncStream
+    from openai.types.responses import (
+        Response,
+        ResponseCreatedEvent,
+        ResponseOutputItemAddedEvent,
+        ResponseOutputItemDoneEvent,
+        ResponseOutputMessage,
+        ResponseOutputText,
+        ResponseStreamEvent,
+        ResponseTextDeltaEvent,
+    )
+
+    captured_inputs: list[list[dict]] = []
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(kwargs["input"])
+        if kwargs.get("stream"):
+
+            class MockStream(AsyncStream[ResponseStreamEvent]):
+                def __init__(self, events):
+                    self._events = list(events)
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc_val, exc_tb):
+                    pass
+
+                def __aiter__(self):
+                    return self
+
+                async def __anext__(self):
+                    if not self._events:
+                        raise StopAsyncIteration
+                    return self._events.pop(0)
+
+            base_resp = Response(
+                id="resp_stream",
+                created_at=0.0,
+                model="gpt-4.1",
+                object="response",
+                output=[],
+                parallel_tool_calls=True,
+                tool_choice="auto",
+                tools=[],
+                status="in_progress",
+            )
+            return MockStream([
+                ResponseCreatedEvent(response=base_resp, sequence_number=0, type="response.created"),
+                ResponseOutputItemAddedEvent(
+                    item=ResponseOutputMessage(
+                        id="msg_stream",
+                        role="assistant",
+                        status="in_progress",
+                        type="message",
+                        content=[],
+                    ),
+                    output_index=0,
+                    sequence_number=1,
+                    type="response.output_item.added",
+                ),
+                ResponseTextDeltaEvent(
+                    content_index=0,
+                    delta="Streamed",
+                    item_id="msg_stream",
+                    logprobs=[],
+                    output_index=0,
+                    sequence_number=2,
+                    type="response.output_text.delta",
+                ),
+                ResponseOutputItemDoneEvent(
+                    item=ResponseOutputMessage(
+                        id="msg_stream",
+                        role="assistant",
+                        status="completed",
+                        type="message",
+                        content=[ResponseOutputText(text="Streamed", type="output_text", annotations=[])],
+                    ),
+                    output_index=0,
+                    sequence_number=3,
+                    type="response.output_item.done",
+                ),
+            ])
+
+        return Response(
+            id="resp_invoke",
+            created_at=0.0,
+            model="gpt-4.1",
+            object="response",
+            output=[
+                ResponseOutputMessage(
+                    id="msg_invoke",
+                    role="assistant",
+                    status="completed",
+                    type="message",
+                    content=[ResponseOutputText(text="Invoked", type="output_text", annotations=[])],
+                )
+            ],
+            parallel_tool_calls=True,
+            tool_choice="auto",
+            tools=[],
+            status="completed",
+        )
+
+    mock_openai_client.responses = AsyncMock()
+    mock_openai_client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=mock_openai_client, ai_model_id="gpt-4.1", store_enabled=False)
+
+    invoke_items = [item async for item in agent.invoke(messages="Hello")]
+    assert len(invoke_items) == 1
+    assert [item["content"][0]["text"] for item in captured_inputs[0]] == ["Hello"]
+
+    stream_items = [item async for item in agent.invoke_stream(messages="World", thread=invoke_items[0].thread)]
+    assert len(stream_items) >= 1
+    assert [item["content"][0]["text"] for item in captured_inputs[1]] == ["Hello", "Invoked", "World"]
