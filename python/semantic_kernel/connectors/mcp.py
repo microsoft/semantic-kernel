@@ -533,9 +533,15 @@ class MCPPluginBase:
         if isinstance(message, types.ServerNotification):
             match message.root.method:
                 case "notifications/tools/list_changed":
-                    await self.load_tools()
+                    try:
+                        await self.load_tools()
+                    except Exception:
+                        logger.exception("Failed to reload MCP tools after list_changed notification.")
                 case "notifications/prompts/list_changed":
-                    await self.load_prompts()
+                    try:
+                        await self.load_prompts()
+                    except Exception:
+                        logger.exception("Failed to reload MCP prompts after list_changed notification.")
 
     def _has_mcp_function_name_conflict(self, item_type: str, remote_name: str, local_name: str) -> bool:
         if self._mcp_reserved_attribute_names is None:
@@ -575,8 +581,11 @@ class MCPPluginBase:
         """Load prompts from the MCP server."""
         try:
             prompt_list = await self.session.list_prompts()
-        except Exception:
-            prompt_list = None
+        except McpError as ex:
+            if ex.error.code == types.METHOD_NOT_FOUND:
+                logger.debug("MCP server does not support prompts/list: %s", ex)
+                return
+            raise
         for prompt in prompt_list.prompts if prompt_list else []:
             local_name = _normalize_mcp_name(prompt.name)
             if self._is_mcp_local_name_taken("prompt", prompt.name, local_name):
@@ -594,8 +603,11 @@ class MCPPluginBase:
         """Load tools from the MCP server."""
         try:
             tool_list = await self.session.list_tools()
-        except Exception:
-            tool_list = None
+        except McpError as ex:
+            if ex.error.code == types.METHOD_NOT_FOUND:
+                logger.debug("MCP server does not support tools/list: %s", ex)
+                return
+            raise
         # Create methods with the kernel_function decorator for each tool
         for tool in tool_list.tools if tool_list else []:
             local_name = _normalize_mcp_name(tool.name)
