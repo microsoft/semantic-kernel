@@ -261,10 +261,20 @@ async def test_delete_keeps_key_map_when_index_cannot_remove(store, data_model_d
     await collection.ensure_collection_deleted()
 
 
+class SequentialIDMap(faiss.IndexIDMap2):
+    """Index that supports removal but, unlike a flat index, keeps the ids of the remaining vectors.
+
+    Stands in for an IVF index, whose training and adding start OpenMP threads, which can crash on macOS
+    when another package (e.g. torch) has loaded its own OpenMP runtime.
+    """
+
+    def add(self, x):
+        self.add_with_ids(x, np.arange(self.ntotal, self.ntotal + len(x)))
+
+
 async def test_delete_rejected_for_index_that_preserves_ids(store, data_model_def):
     collection = store.get_collection(collection_name="test", record_type=dict, definition=data_model_def)
-    index = faiss.IndexIVFFlat(faiss.IndexFlatL2(5), 5, 1)
-    index.train(np.random.default_rng(0).random((10, 5), dtype=np.float32))
+    index = SequentialIDMap(faiss.IndexFlatL2(5))
     await collection.ensure_collection_exists(index=index)
     records = [
         {"id": "a", "content": "a", "vector": [1.0, 0.0, 0.0, 0.0, 0.0]},
