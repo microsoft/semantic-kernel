@@ -65,6 +65,9 @@ class KernelFunctionFromMethod(KernelFunction):
                 is_required=method.__kernel_function_return_required__,  # type: ignore
             )
 
+        if additional_metadata is None:
+            additional_metadata = getattr(method, "__kernel_function_additional_metadata__", None)
+
         try:
             metadata = KernelFunctionMetadata(
                 name=function_name,
@@ -74,7 +77,7 @@ class KernelFunctionFromMethod(KernelFunction):
                 is_prompt=False,
                 is_asynchronous=isasyncgenfunction(method) or iscoroutinefunction(method),
                 plugin_name=plugin_name,
-                additional_properties=additional_metadata if additional_metadata is not None else {},
+                additional_properties=dict(additional_metadata) if additional_metadata is not None else {},
             )
         except ValidationError as exc:
             # reraise the exception to clarify it comes from KernelFunction init
