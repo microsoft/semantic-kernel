@@ -17,6 +17,8 @@ from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterM
 
 logger: logging.Logger = logging.getLogger(__name__)
 
+_BOOL_ADAPTER: TypeAdapter[bool] = TypeAdapter(bool)
+
 
 class KernelFunctionFromMethod(KernelFunction):
     """Semantic Kernel Function from a method."""
@@ -133,7 +135,7 @@ class KernelFunctionFromMethod(KernelFunction):
             # pydantic's bool parsing instead, matching how boolean fields of
             # pydantic model parameters are parsed below.
             try:
-                return TypeAdapter(bool).validate_python(value)
+                return _BOOL_ADAPTER.validate_python(value)
             except Exception as exc:
                 raise FunctionExecutionException(
                     f"Parameter is expected to be parsed to {param_type} but is not."
