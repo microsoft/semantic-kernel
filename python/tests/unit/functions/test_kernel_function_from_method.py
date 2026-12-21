@@ -1,5 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 import logging
+import sys
+import types
 from asyncio import CancelledError
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import nullcontext
@@ -682,6 +684,57 @@ async def test_function_invocation_filters_streaming(kernel: Kernel):
     ]
 
 
+async def test_explicit_none_for_optional_parameters_is_not_coerced(kernel: Kernel):
+    @kernel_function
+    def func_optional(
+        count: int | None = None,
+        label: Annotated[str | None, "A label"] = None,
+        item: CustomTypeDataclass | None = None,
+    ) -> Any:
+        return (count, label, item)
+
+    func = kernel.add_function(plugin_name="test", function=func_optional)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(count=None, label=None, item=None))
+    assert res.value == (None, None, None)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(count="3", label="x"))
+    assert res.value == (3, "x", None)
+
+
+async def test_explicit_none_for_nullable_parameters_with_non_none_default(kernel: Kernel):
+    @kernel_function
+    def func_nullable_default(
+        label: str | None = "fallback",
+        count: int | None = 5,
+        note: Annotated[str | None, "A note"] = "n",
+    ) -> Any:
+        return (label, count, note)
+
+    func = kernel.add_function(plugin_name="test", function=func_nullable_default)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label=None, count=None, note=None))
+    assert res.value == (None, None, None)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label="x", count="7"))
+    assert res.value == ("x", 7, "n")
+
+
+async def test_explicit_none_for_non_optional_parameters_raises(kernel: Kernel):
+    @kernel_function
+    def func_required(count: int) -> int:
+        return count
+
+    @kernel_function
+    def func_int_default(count: int = 5) -> int:
+        return count
+
+    for method in (func_required, func_int_default):
+        func = KernelFunction.from_method(method, "test")
+        with pytest.raises(FunctionExecutionException, match="Parameter count is expected to be parsed"):
+            await func.invoke(kernel=kernel, arguments=KernelArguments(count=None))
+
+
 async def test_default_handling(kernel: Kernel):
     @kernel_function
     def func_default(input: str = "test"):
@@ -883,3 +936,30 @@ def test_function_model_dump_json(get_custom_type_function_pydantic):
     model_dump = func.model_dump_json()
     assert isinstance(model_dump, str)
     assert "metadata" in model_dump
+
+
+async def test_as_agent_framework_tool_creates_function_tool(monkeypatch):
+    created: dict[str, Any] = {}
+
+    class FakeFunctionTool:
+        def __init__(self, **kwargs: Any) -> None:
+            created.update(kwargs)
+
+    # agent_framework is an optional dependency, so a stand-in module exposes only the current FunctionTool API.
+    fake_agent_framework = types.ModuleType("agent_framework")
+    fake_agent_framework.FunctionTool = FakeFunctionTool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "agent_framework", fake_agent_framework)
+
+    @kernel_function(name="get_weather", description="Gets the weather.")
+    def get_weather(location: Annotated[str, "The location."]) -> str:
+        return f"Sunny in {location}"
+
+    func = KernelFunctionFromMethod(method=get_weather, plugin_name="weather")
+
+    tool = func.as_agent_framework_tool()
+
+    assert isinstance(tool, FakeFunctionTool)
+    assert created["name"] == "get_weather"
+    assert created["description"] == "Gets the weather."
+    assert "location" in created["input_model"].model_fields
+    assert await created["func"](location="Seattle") == '"Sunny in Seattle"'

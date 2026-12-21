@@ -1,46 +1,120 @@
-# This workflow will triage pull requests and apply a label based on the
-# paths that are modified in the pull request.
+# This workflow adds labels based on the paths modified in the pull request, then adds
+# title prefixes for the language labels.
 #
 # To use this workflow, you will need to set up a .github/labeler.yml
 # file with configuration.  For more information, see:
 # https://github.com/actions/labeler
+#
+# label-pr-trigger.yml runs on pull_request with a read-only token. When it completes,
+# workflow_run starts this workflow from the default branch, so a pull request cannot change
+# the code that runs with write access. This workflow uses no data or artifacts from the
+# triggering run: it resolves the PR through the API and never checks out or runs PR code.
 
 name: Label pull request
-on: [pull_request_target]
+on:
+  workflow_run:
+    workflows: ["Label pull request trigger"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 
 jobs:
-  add_label:
+  # Check with read-only permissions before starting any PR-writing job.
+  check_workflow_changes:
+    name: Check PR workflow changes
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    environment: github-app-auth
     permissions:
       contents: read
-      id-token: write
-
+      pull-requests: read
+    outputs:
+      pull_requests: ${{ steps.check.outputs.pull_requests }}
     steps:
-      - name: Checkout GitHub automation
+      - name: Checkout trusted scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: .github/actions/github-app-token
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Get GitHub automation token
-        id: github-auth
-        uses: ./.github/actions/github-app-token
+      # Skip PRs that change .github/workflows/, and fail if inspection is incomplete.
+      - name: Resolve pull requests and check changed files
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          mode: ${{ vars.GH_APP_AUTH_MODE }}
-          azure-client-id: ${{ secrets.GH_APP_AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.GH_APP_AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.GH_APP_AZURE_SUBSCRIPTION_ID }}
-          key-vault-name: ${{ secrets.GH_APP_KEY_VAULT_NAME }}
-          key-name: ${{ secrets.GH_APP_KEY_NAME }}
-          github-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
-          github-app-installation-id: ${{ secrets.GH_APP_INSTALLATION_ID }}
-          repository: ${{ github.repository }}
-          permission-profile: pull-requests
-          fallback-token: ${{ secrets.GH_ACTIONS_PR_WRITE }}
+          github-token: ${{ github.token }}
+          script: |
+            const { inspectWorkflowRunPullRequests } = require('./.github/scripts/pr_label_writer.js');
+            const pullRequests = await inspectWorkflowRunPullRequests({ github, context, core });
+            core.setOutput('pull_requests', JSON.stringify(pullRequests));
+
+  add_label:
+    # This job needs write access, so run it only after the read-only guard passes.
+    name: Label pull request
+    needs: check_workflow_changes
+    if: needs.check_workflow_changes.outputs.pull_requests != '' && needs.check_workflow_changes.outputs.pull_requests != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.check_workflow_changes.outputs.pull_requests) }}
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      # Load scripts and labeler configuration from the default branch only.
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github
+          fetch-depth: 1
+          persist-credentials: false
+
+      # A push after this recheck can still race a write. This job only changes PR labels and
+      # the title, and never runs PR code.
+      - name: Verify PR revision is unchanged
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ matrix.head_sha }}
+          EXPECTED_BASE_SHA: ${{ matrix.base_sha }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { assertPRRevisionMatches } = require('./.github/scripts/workflow_run_pull_requests.js');
+            await assertPRRevisionMatches({
+              github,
+              context,
+              pullNumber: Number(process.env.PR_NUMBER),
+              expectedHeadSha: process.env.EXPECTED_HEAD_SHA,
+              expectedBaseSha: process.env.EXPECTED_BASE_SHA,
+            });
 
       - uses: actions/labeler@b8dd2d9be0f68b860e7dae5dae7d772984eacd6d # v6.2.0
         with:
-          repo-token: ${{ steps.github-auth.outputs.token }}
+          repo-token: ${{ github.token }}
+          pr-number: ${{ matrix.pr_number }}
+
+      # GITHUB_TOKEN label and title events do not start label-pr-trigger.yml again.
+      - name: "PR: sync title prefixes from labels"
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr_number }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { syncTitleFromLabels } = require('./.github/scripts/title_prefix.js');
+            await syncTitleFromLabels({
+              github,
+              context,
+              core,
+              kind: 'pull_request',
+              number: Number(process.env.PR_NUMBER),
+            });

@@ -33,4 +33,9 @@ internal sealed class RestApiOperationRunOptions
     /// The Kernel arguments whose associated with the operation run.
     /// </summary>
     public KernelArguments? KernelArguments { get; set; }
+
+    /// <summary>
+    /// Request members removed by the parameter filter.
+    /// </summary>
+    public RestApiParameterExclusions? ParameterExclusions { get; init; }
 }

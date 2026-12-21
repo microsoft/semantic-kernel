@@ -16,13 +16,59 @@ Example for `ChatCompletion/OpenAI_ChatCompletion.cs` file, targeting the `ChatP
 dotnet test -l "console;verbosity=detailed" --filter "FullyQualifiedName=ChatCompletion.OpenAI_ChatCompletion.ChatPromptAsync"
 ```
 
+## Google chat completion migration
+
+The `Microsoft.SemanticKernel.Connectors.Google` package is obsolete. Use the
+`Google.GenAI` SDK directly with `Microsoft.Extensions.AI` (`IChatClient` and
+`IEmbeddingGenerator`) instead.
+
+The Google and Vertex AI samples default to `gemini-3.5-flash-lite` for chat
+and `gemini-embedding-001` for embeddings. Set `GoogleAI:Gemini:ModelId`,
+`VertexAI:Gemini:ModelId`, `GoogleAI:EmbeddingModelId`, or
+`VertexAI:EmbeddingModelId` to use another model (such as `gemini-4-neon` on a
+paid account). Vertex AI uses Google application default credentials (including
+automatic token refresh) and requires a supported project and location.
+
+The Google SDK can automatically continue long responses with additional billed
+requests. Set `GenerateContentConfig.AutomaticContinuation` to `false` through
+`ChatOptions.RawRepresentationFactory` to disable this behavior.
+
+When using `Kernel`, pass the `Google.GenAI` `IChatClient` directly to the
+kernel builder (chain `.UseKernelFunctionInvocation()` when calling Kernel
+plugins), and resolve `IChatClient` directly from the kernel or invoke prompts:
+
+```csharp
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.SemanticKernel;
+
+using var googleClient = new Google.GenAI.Client(apiKey: apiKey);
+IKernelBuilder builder = Kernel.CreateBuilder();
+builder.Services
+    .AddChatClient(googleClient.AsIChatClient(modelId))
+    .UseKernelFunctionInvocation();
+Kernel kernel = builder.Build();
+
+var chatClient = kernel.GetRequiredService<IChatClient>();
+var reply = await chatClient.GetResponseAsync("Hello!");
+```
+
+When calling `IChatCompletionService` outside `Kernel`, convert the
+`IChatClient` with `.AsChatCompletionService()`. For embeddings, register
+`googleClient.AsIEmbeddingGenerator(modelId)` via
+`builder.Services.AddEmbeddingGenerator(...)` or use it directly.
+Use `PromptExecutionSettings.FunctionChoiceBehavior` for function calling,
+`response_format` in `PromptExecutionSettings.ExtensionData` for a JSON schema,
+and `ChatResponse.Usage` for token counts. The thinking sample shows how to pass
+Google SDK options with `ChatOptions.RawRepresentationFactory`.
+
 ## Table of Contents
 
 ### Agents - Different ways of using [`Agents`](./Agents/README.md)
 
 - [ComplexChat_NestedShopper](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/ComplexChat_NestedShopper.cs)
 - [MixedChat_Agents](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/MixedChat_Agents.cs)
-- [OpenAIAssistant_ChartMaker](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/OpenAIAssistant_ChartMaker.cs)
+- [FoundryPromptAgent_ChartMaker](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/FoundryPromptAgent_ChartMaker.cs)
 - [ChatCompletion_Rag: Shows how to easily add RAG to an agent](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/ChatCompletion_Rag.cs)
 - [ChatCompletion_Mem0: Shows how to add memory to an agent using mem0](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/ChatCompletion_Mem0.cs)
 - [ChatCompletion_Whiteboard: Shows how to add short term Whiteboarding memory to an agent](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/Agents/ChatCompletion_Whiteboard.cs)
@@ -37,7 +83,6 @@ dotnet test -l "console;verbosity=detailed" --filter "FullyQualifiedName=ChatCom
 - [FunctionCalling](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/FunctionCalling.cs)
 - [FunctionCalling_ReturnMetadata](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/FunctionCalling_ReturnMetadata.cs)
 - [Gemini_FunctionCalling](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/Gemini_FunctionCalling.cs)
-- [AzureAIInference_FunctionCalling](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/AzureAIInference_FunctionCalling.cs)
 - [NexusRaven_HuggingFaceTextGeneration](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/NexusRaven_FunctionCalling.cs)
 - [MultipleFunctionsVsParameters](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/MultipleFunctionsVsParameters.cs)
 - [FunctionCalling_SharedState](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/FunctionCalling/FunctionCalling_SharedState.cs)
@@ -48,8 +93,6 @@ dotnet test -l "console;verbosity=detailed" --filter "FullyQualifiedName=ChatCom
 
 ### ChatCompletion - Examples using [`ChatCompletion`](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/src/SemanticKernel.Abstractions/AI/ChatCompletion/IChatCompletionService.cs) messaging capable service with models
 
-- [AzureAIInference_ChatCompletion](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/ChatCompletion/AzureAIInference_ChatCompletion.cs)
-- [AzureAIInference_ChatCompletionStreaming](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/ChatCompletion/AzureAIInference_ChatCompletionStreaming.cs)
 - [AzureOpenAI_ChatCompletion](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/ChatCompletion/AzureOpenAI_ChatCompletion.cs)
 - [AzureOpenAI_ChatCompletionWithReasoning](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/ChatCompletion/AzureOpenAI_ChatCompletionWithReasoning.cs)
 - [AzureOpenAI_ChatCompletionStreaming](https://github.com/microsoft/semantic-kernel/blob/main/dotnet/samples/Concepts/ChatCompletion/AzureOpenAI_ChatCompletionStreaming.cs)

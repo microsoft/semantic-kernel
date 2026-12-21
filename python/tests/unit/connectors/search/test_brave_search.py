@@ -247,6 +247,16 @@ async def test_search_no_filter(brave_search, async_client_mock, mock_brave_sear
     assert params["q"] == "test query"
 
 
+async def test_search_filter_values_are_encoded_once(brave_search, async_client_mock, mock_brave_search_response):
+    """Test that filter values reach httpx unencoded, so the request URL encodes them only once."""
+    await brave_search.search("test query", filter="lambda x: x.result_filter == 'web,news'")
+
+    params = async_client_mock.get.call_args.kwargs["params"]
+
+    assert params["result_filter"] == "web,news"
+    assert "result_filter=web%2Cnews" in str(httpx.QueryParams(params))
+
+
 @pytest.mark.parametrize(
     "filter_lambda,expected",
     [
