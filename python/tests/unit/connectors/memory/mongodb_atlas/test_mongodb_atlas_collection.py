@@ -91,3 +91,20 @@ async def test_mongodb_atlas_collection_collection_exists(mongodb_atlas_unit_tes
     with patch.object(collection, "_get_database", new=mock_get_database) as mock_get:
         mock_get.return_value.list_collection_names.return_value = ["test_collection"]
         assert await collection.collection_exists()
+
+
+@mark.parametrize(
+    "filter_lambda, expected",
+    [
+        (lambda x: not (x.content == "value"), {"$nor": [{"content": "value"}]}),  # noqa: SIM201
+        (lambda x: not (x.content == "a" or x.id == "b"), {"$nor": [{"$or": [{"content": "a"}, {"id": "b"}]}]}),
+    ],
+    ids=["not_equal", "not_or"],
+)
+def test_mongodb_atlas_collection_not_filter(mongodb_atlas_unit_test_env, definition, filter_lambda, expected):
+    collection = MongoDBAtlasCollection(
+        record_type=dict,
+        definition=definition,
+        collection_name="test_collection",
+    )
+    assert collection._build_filter(filter_lambda) == expected
