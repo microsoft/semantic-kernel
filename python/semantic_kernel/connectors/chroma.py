@@ -12,6 +12,7 @@ from chromadb.api.collection_configuration import CreateCollectionConfiguration,
 from chromadb.api.types import EmbeddingFunction, Space
 from chromadb.config import Settings
 from chromadb.errors import NotFoundError
+from pydantic import BaseModel
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
 from semantic_kernel.data.vector import (
@@ -209,24 +210,42 @@ class ChromaCollection(
                 f"Chroma only supports one vector field, but {len(self.definition.vector_fields)} were provided."
             )
 
+    def _storage_keyed(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Return the record keyed by storage names.
+
+        Dict and dataclass records arrive keyed by storage name, pydantic models keyed by field name.
+        """
+        if (
+            not self.definition.to_dict
+            and isinstance(self.record_type, type)
+            and issubclass(self.record_type, BaseModel)
+        ):
+            keyed: dict[str, Any] = {}
+            field_names = {field.name for field in self.definition.fields}
+            for field in self.definition.fields:
+                if field.name in record:
+                    keyed[field.storage_name or field.name] = record[field.name]
+            for key, value in record.items():
+                if key not in field_names and key not in keyed:
+                    keyed[key] = value
+            return keyed
+        return dict(record)
+
     @override
     def _serialize_dicts_to_store_models(self, records: Sequence[dict[str, Any]], **kwargs: Any) -> Sequence[Any]:
         vector_field = self.definition.vector_fields[0]
-        id_field_name = self.definition.key_name
+        id_field_name = self.definition.key_field_storage_name
+        vector_field_name = vector_field.storage_name or vector_field.name
         store_models = []
-        for record in records:
+        for record in map(self._storage_keyed, records):
             store_model = {
                 "id": record[id_field_name],
-                "metadata": {
-                    k: v
-                    for k, v in record.items()
-                    if k not in [id_field_name, vector_field.storage_name or vector_field.name]
-                },
+                "metadata": {k: v for k, v in record.items() if k not in [id_field_name, vector_field_name]},
             }
             if self.embedding_func:
-                store_model["document"] = (record[vector_field.storage_name or vector_field.name],)
+                store_model["document"] = (record[vector_field_name],)
             else:
-                store_model["embedding"] = record[vector_field.storage_name or vector_field.name]
+                store_model["embedding"] = record[vector_field_name]
             if store_model["metadata"] == {}:
                 store_model.pop("metadata")
             store_models.append(store_model)
@@ -235,10 +254,12 @@ class ChromaCollection(
     @override
     def _deserialize_store_models_to_dicts(self, records: Sequence[Any], **kwargs: Any) -> Sequence[dict[str, Any]]:
         vector_field = self.definition.vector_fields[0]
-        # replace back the name of the vector, content and id fields
+        # replace back the storage name of the vector, content and id fields
         for record in records:
-            record[self.definition.key_name] = record.pop("id")
-            record[vector_field.name] = record.pop("document", None) or record.pop("embedding", None)
+            record[self.definition.key_field_storage_name] = record.pop("id")
+            record[vector_field.storage_name or vector_field.name] = record.pop("document", None) or record.pop(
+                "embedding", None
+            )
         return records
 
     @override
