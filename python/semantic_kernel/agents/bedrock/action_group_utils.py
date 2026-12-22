@@ -79,7 +79,12 @@ def kernel_function_parameter_type_to_bedrock_function_parameter_type(schema_dat
             "Type is required to convert the kernel function parameter type to bedrock function parameter type."
         )
 
-    if type_ not in BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES:
+    if isinstance(type_, list) and all(isinstance(item, str) for item in type_):
+        non_null_types = list(dict.fromkeys(item for item in type_ if item != "null"))
+        if len(non_null_types) == 1 and "null" in type_:
+            type_ = non_null_types[0]
+
+    if not isinstance(type_, str) or type_ not in BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES:
         raise ValueError(
             f"Type {type_} is not allowed in bedrock function parameter type. "
             f"Allowed types are {BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}."
