@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import copy
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
@@ -230,3 +231,22 @@ def test_from_string_invalid():
         match="The specified type `invalid` is not supported. Allowed types are: `auto`, `none`, `required`.",
     ):
         FunctionChoiceBehavior.from_string("invalid")
+
+
+def test_function_choice_behavior_from_dict_does_not_modify_input():
+    """`from_dict` leaves the dict it receives unchanged, so the same dict can be used again."""
+    data = {
+        "type": "required",
+        "auto_invoke": True,
+        "functions": ["plugin1.func1"],
+        "maximum_auto_invoke_attempts": 3,
+    }
+    expected = copy.deepcopy(data)
+
+    first = FunctionChoiceBehavior.from_dict(data)
+    assert data == expected
+
+    second = FunctionChoiceBehavior.from_dict(data)
+    assert second.type_ == first.type_ == FunctionChoiceType.REQUIRED
+    assert second.auto_invoke_kernel_functions == first.auto_invoke_kernel_functions
+    assert second.filters == first.filters == {"included_functions": ["plugin1-func1"]}
