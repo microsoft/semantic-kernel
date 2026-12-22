@@ -18,6 +18,7 @@ from mistralai.models import (
     CompletionChunk,
     CompletionResponseStreamChoice,
     DeltaMessage,
+    TextChunk,
     ToolCall,
 )
 from pydantic import ValidationError
@@ -212,6 +213,16 @@ class MistralAIChatCompletion(MistralAIBase, ChatCompletionClientBase):
             logger.debug(f"Unknown finish reason from Mistral AI: {finish_reason}")
             return None
 
+    @staticmethod
+    def _get_text_from_content(content: Any) -> str | None:
+        """Get the text from Mistral message content, which is either a string or a list of content chunks.
+
+        Only text chunks are used, other chunks (e.g. thinking or reference) remain available in the inner content.
+        """
+        if isinstance(content, list):
+            return "".join(chunk.text for chunk in content if isinstance(chunk, TextChunk)) or None
+        return content
+
     def _create_chat_message_content(
         self, response: ChatCompletionResponse, choice: ChatCompletionChoice, response_metadata: dict[str, Any]
     ) -> "ChatMessageContent":
@@ -221,8 +232,8 @@ class MistralAIChatCompletion(MistralAIBase, ChatCompletionClientBase):
 
         items: list[Any] = self._get_tool_calls_from_chat_choice(choice)
 
-        if choice.message.content:
-            items.append(TextContent(text=choice.message.content))
+        if text := self._get_text_from_content(choice.message.content):
+            items.append(TextContent(text=text))
 
         return ChatMessageContent(
             inner_content=response,
@@ -246,8 +257,8 @@ class MistralAIChatCompletion(MistralAIBase, ChatCompletionClientBase):
 
         items: list[Any] = self._get_tool_calls_from_chat_choice(choice)
 
-        if choice.delta.content is not None:
-            items.append(StreamingTextContent(choice_index=choice.index, text=choice.delta.content))
+        if (text := self._get_text_from_content(choice.delta.content)) is not None:
+            items.append(StreamingTextContent(choice_index=choice.index, text=text))
 
         return StreamingChatMessageContent(
             choice_index=choice.index,

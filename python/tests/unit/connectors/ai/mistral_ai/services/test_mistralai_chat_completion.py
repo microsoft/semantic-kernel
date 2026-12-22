@@ -541,6 +541,106 @@ async def test_mistral_ai_chat_completion_streaming_finish_reason_mapping(mistra
     assert chunks[0][0].finish_reason == expected
 
 
+MISTRAL_CONTENT_CHUNKS = [
+    pytest.param(
+        [
+            {"type": "thinking", "thinking": [{"type": "text", "text": "2 + 2 is 4."}]},
+            {"type": "text", "text": "Four."},
+        ],
+        ["Four."],
+        id="thinking_and_text",
+    ),
+    pytest.param(
+        [
+            {"type": "text", "text": "Paris"},
+            {"type": "reference", "reference_ids": [0]},
+            {"type": "text", "text": " is the capital."},
+        ],
+        ["Paris is the capital."],
+        id="text_and_reference",
+    ),
+    pytest.param(
+        [{"type": "thinking", "thinking": [{"type": "text", "text": "2 + 2 is 4."}]}],
+        [],
+        id="thinking_only",
+    ),
+]
+
+
+@pytest.mark.parametrize(("content", "expected_texts"), MISTRAL_CONTENT_CHUNKS)
+async def test_mistral_ai_chat_completion_content_chunks(content, expected_texts):
+    """Message content returned as a list of chunks must not raise."""
+    mock_response = ChatCompletionResponse(
+        id="some_id",
+        object="object",
+        created=12345,
+        usage=UsageInfo(prompt_tokens=10, completion_tokens=20, total_tokens=30),
+        model="test-model",
+        choices=[
+            ChatCompletionChoice(
+                index=0,
+                message=AssistantMessage(role="assistant", content=content),
+                finish_reason="stop",
+            )
+        ],
+    )
+
+    async_mock_client = MagicMock(spec=Mistral)
+    async_mock_client.chat = MagicMock()
+    async_mock_client.chat.complete_async = AsyncMock(return_value=mock_response)
+
+    chat_completion = MistralAIChatCompletion(
+        ai_model_id="test-model",
+        api_key="test_key",
+        async_client=async_mock_client,
+    )
+
+    results = await chat_completion.get_chat_message_contents(ChatHistory(), MistralAIChatPromptExecutionSettings())
+
+    assert [item.text for item in results[0].items] == expected_texts
+
+
+@pytest.mark.parametrize(("content", "expected_texts"), MISTRAL_CONTENT_CHUNKS)
+async def test_mistral_ai_chat_completion_streaming_content_chunks(content, expected_texts):
+    """Streaming delta content returned as a list of chunks must not raise."""
+    mock_chunk = CompletionEvent(
+        data=CompletionChunk(
+            id="chunk1",
+            created=1,
+            model="test-model",
+            choices=[
+                CompletionResponseStreamChoice(
+                    index=0,
+                    delta=DeltaMessage(role="assistant", content=content),
+                    finish_reason=None,
+                )
+            ],
+        )
+    )
+
+    async def mock_stream_async(**kwargs):
+        yield mock_chunk
+
+    async_mock_client = MagicMock(spec=Mistral)
+    async_mock_client.chat = MagicMock()
+    async_mock_client.chat.stream_async = AsyncMock(return_value=mock_stream_async())
+
+    chat_completion = MistralAIChatCompletion(
+        ai_model_id="test-model",
+        api_key="test_key",
+        async_client=async_mock_client,
+    )
+
+    chunks = [
+        chunk_list
+        async for chunk_list in chat_completion.get_streaming_chat_message_contents(
+            ChatHistory(), MistralAIChatPromptExecutionSettings()
+        )
+    ]
+
+    assert [item.text for item in chunks[0][0].items] == expected_texts
+
+
 async def test_mistral_ai_chat_completion_get_chat_message_contents_failure():
     """Test get_chat_message_contents should raise ServiceResponseException if Mistral call fails."""
     async_mock_client = MagicMock(spec=Mistral)
