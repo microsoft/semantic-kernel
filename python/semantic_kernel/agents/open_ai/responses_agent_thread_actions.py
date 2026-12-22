@@ -173,8 +173,13 @@ class ResponsesAgentThreadActions:
 
         override_history = chat_history
         if not store_enabled:
-            # Use the thread chat history (which already includes the current turn's messages)
-            override_history = ChatHistory(messages=[*thread._chat_history.messages])
+            if thread.response_id:
+                # When response_id is set (e.g. resumed thread), _on_new_message skips recording
+                # the current turn in thread._chat_history, so include chat_history.messages here.
+                override_history = ChatHistory(messages=[*thread._chat_history.messages, *chat_history.messages])
+            else:
+                # Use the thread chat history (which already includes the current turn's messages)
+                override_history = ChatHistory(messages=[*thread._chat_history.messages])
 
         previous_response_id = None
         if thread.store_enabled and thread.response_id:
@@ -376,8 +381,13 @@ class ResponsesAgentThreadActions:
 
         override_history = chat_history
         if not store_enabled:
-            # Use the thread chat history (which already includes the current turn's messages)
-            override_history = ChatHistory(messages=[*thread._chat_history.messages])
+            if thread.response_id:
+                # When response_id is set (e.g. resumed thread), _on_new_message skips recording
+                # the current turn in thread._chat_history, so include chat_history.messages here.
+                override_history = ChatHistory(messages=[*thread._chat_history.messages, *chat_history.messages])
+            else:
+                # Use the thread chat history (which already includes the current turn's messages)
+                override_history = ChatHistory(messages=[*thread._chat_history.messages])
 
         previous_response_id = None
         if thread.store_enabled and thread.response_id:

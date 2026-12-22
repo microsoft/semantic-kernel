@@ -550,3 +550,72 @@ async def test_openai_responses_agent_store_enabled_sends_only_new_messages_with
         (["First"], None),
         (["Repeat", "Repeat"], "resp_1"),
     ]
+
+
+async def test_openai_responses_agent_store_disabled_resumed_thread_preserves_current_turn():
+    captured_inputs: list[list[str]] = []
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        return _make_completed_response("resp_2", "Got it")
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+    resumed_thread = ResponsesAgentThread(client=client, previous_response_id="resp_prev", enable_store=False)
+
+    async for _ in agent.invoke(messages="Follow-up", thread=resumed_thread):
+        pass
+
+    assert captured_inputs == [["Follow-up"]]
+
+
+async def test_openai_responses_agent_invoke_stream_store_disabled_resumed_thread_preserves_current_turn():
+    captured_inputs: list[list[str]] = []
+
+    class MockStream(AsyncStream[ResponseStreamEvent]):
+        def __init__(self, events):
+            self._events = events
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+        def __aiter__(self):
+            return self._aiter()
+
+        async def _aiter(self):
+            for event in self._events:
+                yield event
+
+    async def fake_create(**kwargs):
+        captured_inputs.append(_extract_input_texts(kwargs["input"]))
+        done_event = ResponseOutputItemDoneEvent(
+            item=ResponseOutputMessage(
+                id="msg_stream_resumed",
+                content=[ResponseOutputText(annotations=[], text="Got it", type="output_text")],
+                role="assistant",
+                status="completed",
+                type="message",
+            ),
+            output_index=0,
+            sequence_number=0,
+            type="response.output_item.done",
+        )
+        return MockStream([done_event])
+
+    client = AsyncMock(spec=AsyncOpenAI)
+    client.responses = MagicMock()
+    client.responses.create = AsyncMock(side_effect=fake_create)
+
+    agent = OpenAIResponsesAgent(client=client, ai_model_id="gpt-4.1", store_enabled=False)
+    resumed_thread = ResponsesAgentThread(client=client, previous_response_id="resp_prev", enable_store=False)
+
+    async for _ in agent.invoke_stream(messages="Follow-up", thread=resumed_thread):
+        pass
+
+    assert captured_inputs == [["Follow-up"]]
