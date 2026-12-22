@@ -450,4 +450,42 @@ public class DocumentPluginTests
             Environment.SetEnvironmentVariable(envVarName, null);
         }
     }
+
+    [SymbolicLinkTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ItDoesNotDiscloseCallerPathResolutionErrorsAsync(bool configureAllowedDirectory)
+    {
+        // Arrange
+        var directory = Path.Combine(Path.GetTempPath(), $"DocumentPluginTests_{Guid.NewGuid():N}");
+        var allowed = Directory.CreateDirectory(Path.Combine(directory, "allowed")).FullName;
+        var loop = Path.Combine(directory, "loop");
+        File.CreateSymbolicLink(loop, loop);
+        var fileSystemConnectorMock = new Mock<IFileSystemConnector>(MockBehavior.Strict);
+        var target = new DocumentPlugin(Mock.Of<IDocumentConnector>(), fileSystemConnectorMock.Object)
+        {
+            AllowedDirectories = configureAllowedDirectory ? [allowed] : []
+        };
+        var loopPath = Path.Combine(loop, "file.docx");
+        var missingPath = Path.Combine(directory, "missing", "file.docx");
+
+        try
+        {
+            // Act
+            var readLoop = await Assert.ThrowsAsync<InvalidOperationException>(() => target.ReadTextAsync(loopPath));
+            var readMissing = await Assert.ThrowsAsync<InvalidOperationException>(() => target.ReadTextAsync(missingPath));
+            var appendLoop = await Assert.ThrowsAsync<InvalidOperationException>(() => target.AppendTextAsync("text", loopPath));
+            var appendMissing = await Assert.ThrowsAsync<InvalidOperationException>(() => target.AppendTextAsync("text", missingPath));
+
+            // Assert
+            Assert.Equal("Reading from the provided location is not allowed.", readLoop.Message);
+            Assert.Equal(readMissing.Message, readLoop.Message);
+            Assert.Equal("Writing to the provided location is not allowed.", appendLoop.Message);
+            Assert.Equal(appendMissing.Message, appendLoop.Message);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

@@ -35,6 +35,8 @@ def kernel_function(
     if you set `{"include_in_function_choices": False}` in the annotation, that parameter will not be included in
     the representation of the function towards LLM's or MCP Servers. If you do set this and the parameter is required
     but you do not set it in a invoke level arguments, the function will raise an error.
+    During auto function calling, a tool call from the model that sets such a parameter is rejected as an
+    unexpected argument, so the value can only come from invoke level arguments or the parameter default.
 
     After the annotations, it checks recursively until it reaches the lowest level, and it combines
     the types into a single comma-separated string, a forwardRef is also supported.
@@ -114,6 +116,17 @@ def _get_underlying_type(annotation: Any) -> Any:
     return annotation
 
 
+def _is_nullable(annotation: Any) -> bool:
+    if annotation is None or annotation is NoneType:
+        return True
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _is_nullable(get_args(annotation)[0])
+    if origin is Union or origin is types.UnionType:
+        return any(_is_nullable(arg) for arg in get_args(annotation))
+    return False
+
+
 def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
     """Process the signature of the function."""
     annotations = []
@@ -130,6 +143,7 @@ def _process_signature(func_sig: Signature) -> list[dict[str, Any]]:
         else:
             underlying_type = annotation
         parsed_annotation["type_object"] = underlying_type
+        parsed_annotation["is_nullable"] = _is_nullable(annotation)
         annotations.append(parsed_annotation)
 
     return annotations
@@ -161,7 +175,7 @@ def _parse_parameter(name: str, param: Any, default: Any) -> dict[str, Any]:
                     ret.update(meta)
                 else:
                     logger.debug(f"Unknown metadata type: {meta}")
-        if hasattr(param, "__origin__"):
+        if hasattr(param, "__origin__") and param.__origin__ not in (Union, types.UnionType):
             ret.update(_parse_parameter(name, param.__origin__, default))
         if hasattr(param, "__args__"):
             args = []

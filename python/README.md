@@ -26,7 +26,7 @@ pip install --upgrade semantic-kernel[hugging_face,mistralai]
 Every connector and the extra it needs is listed in [Connector extras and optional dependencies](./docs/CONNECTOR_EXTRAS.md).
 
 Supported Platforms:
-- Python: 3.10+
+- Python: 3.11 through 3.14
 - OS: Windows, macOS, Linux
 
 ## 1. Setup API Keys

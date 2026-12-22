@@ -5,6 +5,7 @@ import logging
 import time
 from abc import abstractmethod
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from contextlib import aclosing, closing
 from copy import copy, deepcopy
 from inspect import isasyncgen, isgenerator
 from typing import TYPE_CHECKING, Any
@@ -226,7 +227,7 @@ class KernelFunction(KernelBaseModel):
 
     @abstractmethod
     async def _invoke_internal(self, context: FunctionInvocationContext) -> None:
-        """Internal invoke method of the the function with the given arguments.
+        """Internal invoke method of the function with the given arguments.
 
         This function should be implemented by the subclass.
         It relies on updating the context with the result from the function.
@@ -298,7 +299,7 @@ class KernelFunction(KernelBaseModel):
 
     @abstractmethod
     async def _invoke_internal_stream(self, context: FunctionInvocationContext) -> None:
-        """Internal invoke method of the the function with the given arguments.
+        """Internal invoke method of the function with the given arguments.
 
         The abstract method is defined without async because otherwise the typing fails.
         A implementation of this function should be async.
@@ -352,13 +353,15 @@ class KernelFunction(KernelBaseModel):
                 function_results: list[Any] = []
                 if function_context.result is not None:
                     if isasyncgen(function_context.result.value):
-                        async for partial in function_context.result.value:
-                            function_results.append(partial)
-                            yield partial
+                        async with aclosing(function_context.result.value) as async_stream:
+                            async for partial in async_stream:
+                                function_results.append(partial)
+                                yield partial
                     elif isgenerator(function_context.result.value):
-                        for partial in function_context.result.value:
-                            function_results.append(partial)
-                            yield partial
+                        with closing(function_context.result.value) as stream:
+                            for partial in stream:
+                                function_results.append(partial)
+                                yield partial
                     else:
                         function_results.append(function_context.result.value)
                         yield function_context.result
@@ -428,7 +431,7 @@ class KernelFunction(KernelBaseModel):
             kernel: The kernel to use, if None, a kernel is created.
 
         Returns:
-            AIFunction: The agent framework tool.
+            FunctionTool: The agent framework tool.
         """
         import json
 
@@ -437,11 +440,11 @@ class KernelFunction(KernelBaseModel):
         from semantic_kernel.kernel import Kernel
 
         try:
-            from agent_framework import AIFunction
+            from agent_framework import FunctionTool
 
         except ImportError as e:
             raise ImportError(
-                "agent_framework is not installed. Please install it with 'pip install agent-framework-core'"
+                "agent_framework 1.0 or later is required. Please install it with 'pip install agent-framework-core'"
             ) from e
 
         if not kernel:
@@ -479,9 +482,9 @@ class KernelFunction(KernelBaseModel):
                 return json.dumps(result.value)
             return "The function did not return a result."
 
-        return AIFunction(
+        return FunctionTool(
             name=name,
-            description=description,
+            description=description or "",
             input_model=input_model,
             func=wrapper,
         )

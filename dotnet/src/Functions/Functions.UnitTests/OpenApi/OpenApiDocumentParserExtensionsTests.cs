@@ -43,7 +43,7 @@ public class OpenApiDocumentParserExtensionsTests
 
         // Assert.
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "OpenApiExtensions");
         Assert.NotNull(operation);

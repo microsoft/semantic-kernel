@@ -1,5 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 import logging
+import sys
+import types
+from asyncio import CancelledError
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -24,6 +27,85 @@ from semantic_kernel.kernel import Kernel
 from semantic_kernel.kernel_pydantic import KernelBaseModel
 
 kernel_function_module = import_module("semantic_kernel.functions.kernel_function")
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("via_kernel", [False, True])
+@pytest.mark.parametrize("termination", ["close", "cancel", "exhaust", "error"])
+async def test_invoke_stream_closes_native_generator(
+    kernel: Kernel, asynchronous: bool, via_kernel: bool, termination: str
+):
+    closed = []
+    failure = ValueError("native stream failed")
+
+    @kernel_function
+    def sync_stream() -> Iterable[str]:
+        try:
+            yield "first"
+            if termination == "error":
+                raise failure
+            yield "second"
+        finally:
+            closed.append(True)
+
+    @kernel_function
+    async def async_stream() -> AsyncGenerator[str, None]:
+        try:
+            yield "first"
+            if termination == "error":
+                raise failure
+            yield "second"
+        finally:
+            closed.append(True)
+
+    # Retain the source so garbage collection cannot stand in for explicit cleanup.
+    method = async_stream if asynchronous else sync_stream
+    source = method()
+    function = KernelFunctionFromMethod(method=method, stream_method=lambda: source)
+    stream = kernel.invoke_stream(function) if via_kernel else function.invoke_stream(kernel)
+    try:
+        assert await anext(stream) == "first"
+        assert not closed
+        if termination == "close":
+            await stream.aclose()
+        elif termination == "cancel":
+            with pytest.raises(CancelledError):
+                await stream.athrow(CancelledError())
+        elif termination == "error":
+            with pytest.raises(ValueError) as exc_info:
+                await anext(stream)
+            assert exc_info.value is failure
+        else:
+            assert [part async for part in stream] == ["second"]
+        assert closed == [True]
+    finally:
+        await stream.aclose()
+        if asynchronous:
+            await source.aclose()
+        else:
+            source.close()
+
+
+@pytest.mark.parametrize("via_kernel", [False, True])
+async def test_invoke_stream_does_not_close_ordinary_result(kernel: Kernel, via_kernel: bool):
+    closed = []
+
+    class ResultList(list):
+        def close(self):
+            closed.append(True)
+
+    @kernel_function
+    def native() -> str:
+        return "non-streaming result"
+
+    result = ResultList(["ordinary result"])
+    function = KernelFunctionFromMethod(method=native, stream_method=lambda: result)
+    stream = kernel.invoke_stream(function) if via_kernel else function.invoke_stream(kernel)
+    parts = [part async for part in stream]
+    assert len(parts) == 1
+    assert parts[0].value is result
+    assert result == ["ordinary result"]
+    assert not closed
 
 
 class CustomType(KernelBaseModel):
@@ -602,6 +684,57 @@ async def test_function_invocation_filters_streaming(kernel: Kernel):
     ]
 
 
+async def test_explicit_none_for_optional_parameters_is_not_coerced(kernel: Kernel):
+    @kernel_function
+    def func_optional(
+        count: int | None = None,
+        label: Annotated[str | None, "A label"] = None,
+        item: CustomTypeDataclass | None = None,
+    ) -> Any:
+        return (count, label, item)
+
+    func = kernel.add_function(plugin_name="test", function=func_optional)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(count=None, label=None, item=None))
+    assert res.value == (None, None, None)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(count="3", label="x"))
+    assert res.value == (3, "x", None)
+
+
+async def test_explicit_none_for_nullable_parameters_with_non_none_default(kernel: Kernel):
+    @kernel_function
+    def func_nullable_default(
+        label: str | None = "fallback",
+        count: int | None = 5,
+        note: Annotated[str | None, "A note"] = "n",
+    ) -> Any:
+        return (label, count, note)
+
+    func = kernel.add_function(plugin_name="test", function=func_nullable_default)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label=None, count=None, note=None))
+    assert res.value == (None, None, None)
+
+    res = await kernel.invoke(func, arguments=KernelArguments(label="x", count="7"))
+    assert res.value == ("x", 7, "n")
+
+
+async def test_explicit_none_for_non_optional_parameters_raises(kernel: Kernel):
+    @kernel_function
+    def func_required(count: int) -> int:
+        return count
+
+    @kernel_function
+    def func_int_default(count: int = 5) -> int:
+        return count
+
+    for method in (func_required, func_int_default):
+        func = KernelFunction.from_method(method, "test")
+        with pytest.raises(FunctionExecutionException, match="Parameter count is expected to be parsed"):
+            await func.invoke(kernel=kernel, arguments=KernelArguments(count=None))
+
+
 async def test_default_handling(kernel: Kernel):
     @kernel_function
     def func_default(input: str = "test"):
@@ -803,3 +936,30 @@ def test_function_model_dump_json(get_custom_type_function_pydantic):
     model_dump = func.model_dump_json()
     assert isinstance(model_dump, str)
     assert "metadata" in model_dump
+
+
+async def test_as_agent_framework_tool_creates_function_tool(monkeypatch):
+    created: dict[str, Any] = {}
+
+    class FakeFunctionTool:
+        def __init__(self, **kwargs: Any) -> None:
+            created.update(kwargs)
+
+    # agent_framework is an optional dependency, so a stand-in module exposes only the current FunctionTool API.
+    fake_agent_framework = types.ModuleType("agent_framework")
+    fake_agent_framework.FunctionTool = FakeFunctionTool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "agent_framework", fake_agent_framework)
+
+    @kernel_function(name="get_weather", description="Gets the weather.")
+    def get_weather(location: Annotated[str, "The location."]) -> str:
+        return f"Sunny in {location}"
+
+    func = KernelFunctionFromMethod(method=get_weather, plugin_name="weather")
+
+    tool = func.as_agent_framework_tool()
+
+    assert isinstance(tool, FakeFunctionTool)
+    assert created["name"] == "get_weather"
+    assert created["description"] == "Gets the weather."
+    assert "location" in created["input_model"].model_fields
+    assert await created["func"](location="Seattle") == '"Sunny in Seattle"'

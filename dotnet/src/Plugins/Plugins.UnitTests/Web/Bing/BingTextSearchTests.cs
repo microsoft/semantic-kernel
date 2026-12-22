@@ -773,7 +773,7 @@ public sealed class BingTextSearchTests : IDisposable
         Assert.Contains("intitle%3Adocs", uri);  // Name ? intitle:
         Assert.Contains("url%3Adocs", uri);      // Url ? url:
         // Verify both operators are present (not deduplicated)
-        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(uri, "docs").Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Count(uri, "docs"));
     }
 
     [Fact]
