@@ -187,6 +187,8 @@ class FunctionChoiceBehavior(KernelBaseModel):
             "none": cls.NoneInvoke,
             "required": cls.Required,
         }
+        # Work on a copy so the caller's dict keeps its keys and can be used again.
+        data = dict(data)
         behavior_type = data.pop("type", "auto")
         auto_invoke = data.pop("auto_invoke", False)
         functions = data.pop("functions", None)
