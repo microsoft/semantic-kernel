@@ -81,6 +81,7 @@ from semantic_kernel.contents.realtime_events import (
 )
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.exceptions.content_exceptions import ContentException
+from semantic_kernel.filters import FilterTypes
 from semantic_kernel.functions import kernel_function
 from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMetadata
 from semantic_kernel.kernel import Kernel
@@ -526,6 +527,46 @@ async def test_parse_function_call_arguments_done(OpenAIWebsocket, kernel):
                 ),
             )
         )
+
+
+async def test_parse_function_call_arguments_done_respects_termination_filter(OpenAIWebsocket, kernel):
+    event = ResponseFunctionCallArgumentsDoneEvent(
+        call_id="call_id",
+        arguments='{"x": "result"}',
+        event_id="event_id",
+        output_index=0,
+        item_id="item_id",
+        name="plugin_name-function_name",
+        response_id="response_id",
+        type="response.function_call_arguments.done",
+    )
+    settings = OpenAIRealtimeExecutionSettings(instructions="instructions", ai_model_id="gpt-realtime")
+    settings.function_choice_behavior = FunctionChoiceBehavior.Auto()
+    OpenAIWebsocket._current_settings = settings
+    OpenAIWebsocket._call_id_to_function_map["call_id"] = "plugin_name-function_name"
+    func = kernel_function(name="function_name", description="function_description")(lambda x: x)
+    kernel.add_function(plugin_name="plugin_name", function_name="function_name", function=func)
+    OpenAIWebsocket._kernel = kernel
+
+    @kernel.filter(FilterTypes.AUTO_FUNCTION_INVOCATION)
+    async def stop_after_function(context, next):
+        await next(context)
+        context.terminate = True
+
+    with patch.object(OpenAIWebsocket, "_send") as mock_send:
+        events = [evt async for evt in OpenAIWebsocket._parse_function_call_arguments_done(event)]
+
+    assert len(events) == 2
+    assert isinstance(events[-1], RealtimeFunctionResultEvent)
+    assert mock_send.await_count == 1
+    mock_send.assert_awaited_once_with(
+        ConversationItemCreateEvent(
+            type="conversation.item.create",
+            item=RealtimeConversationItemFunctionCallOutput(
+                type="function_call_output", output="result", call_id="call_id"
+            ),
+        )
+    )
 
 
 async def test_parse_function_call_arguments_done_fail(OpenAIWebsocket, kernel):

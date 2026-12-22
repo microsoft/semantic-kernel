@@ -503,16 +503,19 @@ class OpenAIRealtimeBase(OpenAIHandler, RealtimeClientBase):
             yield result
             return
         chat_history = ChatHistory()
-        await self._kernel.invoke_function_call(item, chat_history, function_behavior=function_behavior)
+        invocation_context = await self._kernel.invoke_function_call(
+            item, chat_history, function_behavior=function_behavior
+        )
         created_output: FunctionResultContent = chat_history.messages[-1].items[0]  # type: ignore
         # Step 5: Create the function result event
         result = RealtimeFunctionResultEvent(
             service_type=SendEvents.CONVERSATION_ITEM_CREATE,
             function_result=created_output,
         )
-        # Step 6: send the result to the service and call `create response`
+        # Step 6: send the result to the service, then continue unless the filter stopped auto-invocation
         await self.send(result)
-        await self.send(RealtimeEvent(service_type=SendEvents.RESPONSE_CREATE))
+        if invocation_context is None or not invocation_context.terminate:
+            await self.send(RealtimeEvent(service_type=SendEvents.RESPONSE_CREATE))
         # Step 7: yield the function result back to the developer as well
         yield result
 
