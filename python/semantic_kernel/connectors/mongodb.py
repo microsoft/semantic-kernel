@@ -484,7 +484,9 @@ class MongoDBAtlasCollection(
                 match node.op:
                     case ast.Not():
                         operand = self._lambda_parser(node.operand)
-                        return {"$not": operand}
+                        # `$not` is a field-level operator in MongoDB, not a top-level one, so
+                        # a negated expression is expressed as a `$nor` with a single clause.
+                        return {"$nor": [operand]}
                     case ast.UAdd() | ast.USub() | ast.Invert():
                         raise NotImplementedError("Unary +, -, ~ are not supported in MongoDB filters.")
             case ast.Attribute():
