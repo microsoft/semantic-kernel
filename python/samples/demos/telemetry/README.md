@@ -38,6 +38,9 @@ uv pip install opentelemetry-exporter-otlp-proto-grpc
 1. Open a terminal and navigate to this folder: `python/samples/demos/telemetry/`. This is necessary for the `.env` file to be read correctly.
 2. Create a `.env` file if one doesn't already exist in this folder. Please refer to the [example file](./.env.example).
     > Note that `TELEMETRY_SAMPLE_CONNECTION_STRING` and `OTLP_ENDPOINT` are optional. If you don't configure them, everything will get outputted to the console.
+
+    The example enables diagnostics without capturing model prompts or responses. To inspect that content, explicitly set `SEMANTICKERNEL_EXPERIMENTAL_GENAI_ENABLE_OTEL_DIAGNOSTICS_SENSITIVE=true` in `.env`. Use synthetic inputs and a telemetry destination approved to receive the content.
+
 3. Activate your python virtual environment, and then run `python main.py`.
 
 > This will output the Operation/Trace ID, which can be used later for filtering.
