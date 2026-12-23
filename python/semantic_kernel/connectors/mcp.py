@@ -25,7 +25,7 @@ from mcp.shared.session import RequestResponder
 
 from semantic_kernel import Kernel
 from semantic_kernel.connectors.ai.chat_completion_client_base import ChatCompletionClientBase
-from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR
+from semantic_kernel.const import DEFAULT_FULLY_QUALIFIED_NAME_SEPARATOR, DEFAULT_SERVICE_NAME
 from semantic_kernel.contents.audio_content import AudioContent
 from semantic_kernel.contents.binary_content import BinaryContent
 from semantic_kernel.contents.chat_history import ChatHistory
@@ -33,7 +33,11 @@ from semantic_kernel.contents.chat_message_content import ChatMessageContent
 from semantic_kernel.contents.image_content import ImageContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
-from semantic_kernel.exceptions import FunctionExecutionException, KernelPluginInvalidConfigurationError
+from semantic_kernel.exceptions import (
+    FunctionExecutionException,
+    KernelPluginInvalidConfigurationError,
+    KernelServiceNotFoundError,
+)
 from semantic_kernel.functions.function_result import FunctionResult
 from semantic_kernel.functions.kernel_arguments import KernelArguments
 from semantic_kernel.functions.kernel_function import KernelFunction
@@ -436,20 +440,22 @@ class MCPPluginBase:
         logger.debug("Sampling callback called with params: %s", params)
         if params.modelPreferences is not None and params.modelPreferences.hints:
             # TODO (eavanvalkenburg): deal with other parts of the modelPreferences concept
-            names = [hint.name for hint in params.modelPreferences.hints]
+            names = [hint.name for hint in params.modelPreferences.hints if hint.name]
         else:
-            names = ["default"]
+            names = []
 
-        for name in names:
-            service = self.kernel.get_service(name, ChatCompletionClientBase)
-            break
+        # Hints are advisory and in order of preference, so use the first one that matches a service,
+        # and fall back to the default service when none of them do.
+        service: ChatCompletionClientBase | None = None
+        for name in [*names, DEFAULT_SERVICE_NAME]:
+            with suppress(KernelServiceNotFoundError):
+                service = self.kernel.get_service(name, ChatCompletionClientBase)
+                break
         if not service:
-            service = self.kernel.get_service("default", ChatCompletionClientBase)
-            if not service:
-                return types.ErrorData(
-                    code=types.INTERNAL_ERROR,
-                    message="No Chat completion service found.",
-                )
+            return types.ErrorData(
+                code=types.INTERNAL_ERROR,
+                message="No Chat completion service found.",
+            )
         completion_settings = service.get_prompt_execution_settings_class()()
         if "temperature" in completion_settings.__class__.model_fields:
             completion_settings.temperature = params.temperature  # type: ignore

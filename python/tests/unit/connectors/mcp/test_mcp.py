@@ -10,6 +10,7 @@ from mcp import ClientSession, ListToolsResult, StdioServerParameters, Tool, typ
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from semantic_kernel import Kernel
+from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion, OpenAITextCompletion
 from semantic_kernel.connectors.mcp import (
     MCPSsePlugin,
     MCPStdioPlugin,
@@ -18,6 +19,7 @@ from semantic_kernel.connectors.mcp import (
     create_mcp_server_from_functions,
     create_mcp_server_from_kernel,
 )
+from semantic_kernel.contents import ChatMessageContent
 from semantic_kernel.exceptions import FunctionExecutionException, KernelPluginInvalidConfigurationError
 from semantic_kernel.functions import KernelFunction, KernelPlugin, kernel_function
 
@@ -173,6 +175,62 @@ async def test_mcp_sampling_auto_approve_logs_warning(caplog):
     # No kernel configured, so the request is approved but then fails for lack of a chat service.
     assert isinstance(result, types.ErrorData)
     assert "auto-approved because sampling_auto_approve is enabled" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "hints, expected_model",
+    [
+        (None, "default-model"),
+        (["fast"], "fast-model"),
+        (["unknown", "fast"], "fast-model"),
+        (["fast", "default"], "fast-model"),
+        (["unknown"], "default-model"),
+        ([None], "default-model"),
+    ],
+)
+async def test_mcp_sampling_selects_service_from_model_hints(hints, expected_model):
+    kernel = Kernel()
+    for service_id in ("default", "fast"):
+        kernel.add_service(
+            OpenAIChatCompletion(service_id=service_id, ai_model_id=f"{service_id}-model", api_key="test")
+        )
+    plugin = MCPSsePlugin(
+        name="TestMCPPlugin", url="http://localhost:8080/sse", kernel=kernel, sampling_auto_approve=True
+    )
+    params = types.CreateMessageRequestParams(
+        messages=[types.SamplingMessage(role="user", content=types.TextContent(type="text", text="hello"))],
+        maxTokens=100,
+        modelPreferences=types.ModelPreferences(hints=[types.ModelHint(name=hint) for hint in hints])
+        if hints
+        else None,
+    )
+
+    with patch.object(
+        OpenAIChatCompletion,
+        "get_chat_message_content",
+        AsyncMock(return_value=ChatMessageContent(role="assistant", content="hi")),
+    ):
+        result = await plugin.sampling_callback(MagicMock(), params)
+
+    assert isinstance(result, types.CreateMessageResult)
+    assert result.model == expected_model
+
+
+async def test_mcp_sampling_without_chat_service_returns_error():
+    kernel = Kernel()
+    kernel.add_service(OpenAITextCompletion(service_id="text", ai_model_id="text-model", api_key="test"))
+    plugin = MCPSsePlugin(
+        name="TestMCPPlugin", url="http://localhost:8080/sse", kernel=kernel, sampling_auto_approve=True
+    )
+    params = types.CreateMessageRequestParams(
+        messages=[types.SamplingMessage(role="user", content=types.TextContent(type="text", text="hello"))],
+        maxTokens=100,
+    )
+
+    result = await plugin.sampling_callback(MagicMock(), params)
+
+    assert isinstance(result, types.ErrorData)
+    assert result.message == "No Chat completion service found."
 
 
 async def test_mcp_tool_and_prompt_names_do_not_shadow_plugin_attributes():
