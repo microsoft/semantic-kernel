@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import importlib
+import inspect
 import logging
 import threading
 import uuid
@@ -300,6 +301,11 @@ class Agent(KernelBaseModel, ABC):
         async def _as_kernel_function(
             messages: Annotated[str | list[str], "The user messages for the agent."],
             instructions_override: Annotated[str | None, "Override agent instructions."] = None,
+            kernel: Annotated[
+                Kernel | None,
+                "The kernel from the caller.",
+                {"include_in_function_choices": False},
+            ] = None,
         ) -> Annotated[Any, "Agent response."]:
             """A Minimal universal function for all agents.
 
@@ -309,15 +315,42 @@ class Agent(KernelBaseModel, ABC):
             if isinstance(messages, str):
                 messages = [messages]
 
+            call_kwargs: dict[str, Any] = {}
+            if kernel is not None and kernel is not self.kernel:
+                response_kernel = self._inherit_kernel_filters(kernel)
+                if response_kernel is not None:
+                    call_kwargs["kernel"] = response_kernel
+
             response_item = await self.get_response(
                 messages=messages,  # type: ignore
                 instructions_override=instructions_override if instructions_override else None,
+                **call_kwargs,
             )
             return response_item.content
 
         # Keep Pydantic happy with the "private" method, otherwise
         # it will fail validating the model.
         setattr(self, "_as_kernel_function", _as_kernel_function)
+
+    def _inherit_kernel_filters(self, caller_kernel: Kernel) -> Kernel | None:
+        """Clone this agent's kernel with the caller's filters when the caller's kernel has any."""
+        filter_attrs = (
+            "function_invocation_filters",
+            "prompt_rendering_filters",
+            "auto_function_invocation_filters",
+        )
+        if not any(getattr(caller_kernel, attr) for attr in filter_attrs):
+            return None
+        if "kernel" not in inspect.signature(self.get_response).parameters:
+            return None
+
+        kernel = self.kernel.clone()
+        for attr in filter_attrs:
+            existing_ids = {filter_id for filter_id, _ in getattr(kernel, attr)}
+            for filter_id, filter_func in getattr(caller_kernel, attr):
+                if filter_id not in existing_ids:
+                    getattr(kernel, attr).append((filter_id, filter_func))
+        return kernel
 
     # region Invocation Methods
 
