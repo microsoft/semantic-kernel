@@ -329,6 +329,7 @@ async def test_bedrock_streaming_text_completion_does_not_block_the_event_loop()
     import asyncio
     import threading
 
+    read_started = threading.Event()
     loop_ran_while_reading = threading.Event()
     seen_while_reading: list[bool] = []
 
@@ -339,11 +340,14 @@ async def test_bedrock_streaming_text_completion_does_not_block_the_event_loop()
         yield chunk("Hi")
         # Simulates waiting on the network for the next event. Only another task on the
         # event loop can set the flag, which it can't do if this read blocks the loop.
+        read_started.set()
         seen_while_reading.append(loop_ran_while_reading.wait(timeout=2))
         yield chunk("!")
 
     async def other_task() -> None:
-        await asyncio.sleep(0.05)
+        # Resumes on the event loop only once the read is waiting, so the flag can't be set
+        # before the read starts, and it can't be set at all if the read blocks the loop.
+        await asyncio.to_thread(read_started.wait, 5)
         loop_ran_while_reading.set()
 
     with patch.object(
