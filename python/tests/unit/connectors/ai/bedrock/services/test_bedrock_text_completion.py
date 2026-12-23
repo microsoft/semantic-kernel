@@ -322,3 +322,48 @@ async def test_bedrock_streaming_text_completion_with_application_inference_prof
 
 
 # endregion
+
+
+async def test_bedrock_streaming_text_completion_does_not_block_the_event_loop() -> None:
+    """Reading the next event of a boto3 EventStream blocks, so it must not run on the event loop."""
+    import asyncio
+    import threading
+
+    loop_ran_while_reading = threading.Event()
+    seen_while_reading: list[bool] = []
+
+    def chunk(text: str) -> dict:
+        return {"chunk": {"bytes": json.dumps({"outputText": text}).encode()}}
+
+    def event_stream():
+        yield chunk("Hi")
+        # Simulates waiting on the network for the next event. Only another task on the
+        # event loop can set the flag, which it can't do if this read blocks the loop.
+        seen_while_reading.append(loop_ran_while_reading.wait(timeout=2))
+        yield chunk("!")
+
+    async def other_task() -> None:
+        await asyncio.sleep(0.05)
+        loop_ran_while_reading.set()
+
+    with patch.object(
+        MockBedrockRuntimeClient, "invoke_model_with_response_stream", return_value={"body": event_stream()}
+    ):
+        bedrock_text_completion = BedrockTextCompletion(
+            model_id="amazon.titan",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> str:
+            text = ""
+            async for responses in bedrock_text_completion.get_streaming_text_contents(
+                "Hello!", settings=BedrockTextPromptExecutionSettings()
+            ):
+                text += responses[0].text
+            return text
+
+        text, _ = await asyncio.gather(consume(), other_task())
+
+    assert text == "Hi!"
+    assert seen_while_reading == [True]
