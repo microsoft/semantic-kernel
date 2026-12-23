@@ -20,6 +20,7 @@ from semantic_kernel.connectors.mcp import (
 )
 from semantic_kernel.exceptions import FunctionExecutionException, KernelPluginInvalidConfigurationError
 from semantic_kernel.functions import KernelFunction, KernelPlugin, kernel_function
+from semantic_kernel.prompt_template import KernelPromptTemplate, PromptTemplateConfig
 
 
 @pytest.fixture
@@ -1022,3 +1023,35 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        (
+            (
+                '<message role="user"><text>Describe this image.</text>'
+                "<image>data:image/png;base64,aGVsbG8=</image></message>"
+                '<message role="assistant">A cat.</message>'
+            ),
+            [
+                ("user", types.TextContent(type="text", text="Describe this image.")),
+                ("user", types.ImageContent(type="image", data="aGVsbG8=", mimeType="image/png")),
+                ("assistant", types.TextContent(type="text", text="A cat.")),
+            ],
+        ),
+        (
+            '<message role="user"></message><message role="user">Hello</message>',
+            [("user", types.TextContent(type="text", text="Hello"))],
+        ),
+    ],
+    ids=["text_and_image", "empty_message"],
+)
+async def test_mcp_server_get_prompt_returns_all_content(kernel: "Kernel", template, expected):
+    prompt = KernelPromptTemplate(prompt_template_config=PromptTemplateConfig(name="describe", template=template))
+    server = create_mcp_server_from_kernel(kernel, prompts=[prompt])
+
+    async with create_connected_server_and_client_session(server) as client:
+        result = await client.get_prompt("describe")
+
+    assert [(message.role, message.content) for message in result.messages] == expected

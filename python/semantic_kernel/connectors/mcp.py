@@ -1249,15 +1249,14 @@ def create_mcp_server_from_kernel(
             # we need to convert the rendered prompt to a list of messages
             # by using the ChatHistory class
             chat_history = ChatHistory.from_rendered_prompt(rendered_prompt)
-            messages = []
+            # A MCP prompt message holds a single content item, so a message with multiple items,
+            # for instance text and an image, becomes multiple prompt messages with the same role.
+            messages: list[types.PromptMessage] = []
             for message in chat_history.messages:
-                messages.append(
-                    types.PromptMessage(
-                        role=message.role.value
-                        if message.role in (AuthorRole.ASSISTANT, AuthorRole.USER)
-                        else "assistant",
-                        content=_kernel_content_to_mcp_content_types(message)[0],
-                    )
+                role = message.role.value if message.role in (AuthorRole.ASSISTANT, AuthorRole.USER) else "assistant"
+                messages.extend(
+                    types.PromptMessage(role=role, content=content)
+                    for content in _kernel_content_to_mcp_content_types(message)
                 )
             return types.GetPromptResult(messages=messages)
 
