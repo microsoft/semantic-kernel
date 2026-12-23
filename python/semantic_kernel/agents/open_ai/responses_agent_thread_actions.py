@@ -270,6 +270,10 @@ class ResponsesAgentThreadActions:
             for msg in merge_function_results(override_history.messages[-len(results) :]):
                 # Terminate flag should only be true when the filter's terminate is true
                 yield terminate_flag, msg
+
+            if terminate_flag:
+                # A filter terminated the auto function invocation: do not send the results back to the model.
+                break
         else:
             # Do a final call, without function calling when the max has been reached.
             function_choice_behavior = FunctionChoiceBehavior.NoneInvoke()

@@ -566,3 +566,81 @@ def test_prepare_chat_history_multiple_images_no_duplication():
 
     # Verify total content items equals expected (1 text + 4 images = 5)
     assert len(message_content) == 5, f"Expected 5 total content items, got {len(message_content)}"
+
+
+async def test_invoke_stops_when_a_filter_terminates_the_function_calls(mock_agent, mock_thread):
+    from semantic_kernel.contents.chat_history import ChatHistory
+    from semantic_kernel.contents.function_result_content import FunctionResultContent
+    from semantic_kernel.filters import AutoFunctionInvocationContext, FilterTypes
+    from semantic_kernel.functions import kernel_function
+    from semantic_kernel.kernel import Kernel
+
+    class MenuPlugin:
+        @kernel_function
+        def get_special(self) -> str:
+            return "Clam chowder"
+
+    async def terminate_filter(context: AutoFunctionInvocationContext, next):
+        await next(context)
+        context.terminate = True
+
+    kernel = Kernel()
+    kernel.add_plugin(MenuPlugin(), "menu")
+    kernel.add_filter(FilterTypes.AUTO_FUNCTION_INVOCATION, terminate_filter)
+
+    tool_call_response = MagicMock(spec=Response)
+    tool_call_response.status = "completed"
+    tool_call_response.id = "tool-call-response-id"
+    tool_call_response.output = [
+        ResponseFunctionToolCall(
+            id="tool_call_id",
+            call_id="call_id",
+            name="menu-get_special",
+            arguments="{}",
+            type="function_call",
+        )
+    ]
+    tool_call_response.error = None
+    tool_call_response.incomplete_details = None
+    tool_call_response.created_at = 123456
+    tool_call_response.usage = None
+
+    answer_response = MagicMock(spec=Response)
+    answer_response.status = "completed"
+    answer_response.id = "answer-response-id"
+    answer_response.output = [
+        ResponseOutputMessage(
+            id="message_id",
+            role="assistant",
+            status="completed",
+            type="message",
+            content=[ResponseOutputText(type="output_text", text="The special is clam chowder.", annotations=[])],
+        )
+    ]
+    answer_response.error = None
+    answer_response.incomplete_details = None
+    answer_response.created_at = 123456
+    answer_response.usage = None
+
+    responses = [tool_call_response, answer_response]
+    get_response = AsyncMock(side_effect=lambda *args, **kwargs: responses.pop(0))
+
+    with patch.object(ResponsesAgentThreadActions, "_get_response", new=get_response):
+        messages = [
+            (is_visible, msg)
+            async for is_visible, msg in ResponsesAgentThreadActions.invoke(
+                agent=mock_agent,
+                chat_history=ChatHistory(messages=[ChatMessageContent(role=AuthorRole.USER, content="Special?")]),
+                thread=mock_thread,
+                store_enabled=True,
+                kernel=kernel,
+                function_choice_behavior=FunctionChoiceBehavior.Auto(),
+            )
+        ]
+
+    # The filter terminated the auto function invocation, so the model must not be called again.
+    assert get_response.await_count == 1
+    is_visible, last_message = messages[-1]
+    assert is_visible
+    assert isinstance(last_message.items[0], FunctionResultContent)
+    assert last_message.items[0].result == "Clam chowder"
