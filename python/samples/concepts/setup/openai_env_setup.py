@@ -38,14 +38,14 @@ except ValidationError as e:
 # This will ignore the environment variables and the .env file.
 # In this case our API_KEY is stored in an env variable called MY_API_KEY_VAR_NAME.
 # We can also hardcode another value, in this case the ai_model_id, which becomes chat_model_id in the
-# settings, to gpt-4o
+# settings, to gpt-6-luna
 try:
     # this will use the given values as the settings
     api_key = os.getenv("MY_API_KEY_VAR_NAME")
     service = OpenAIChatCompletion(
         service_id="openai_chat_service",
         api_key=api_key,
-        ai_model_id="gpt-4o",
+        ai_model_id="gpt-6-luna",
     )
 except ValidationError as e:
     print(e)
