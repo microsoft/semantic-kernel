@@ -369,3 +369,48 @@ async def test_bedrock_streaming_chat_completion_invalid_event(
 
 
 # endregion
+
+
+async def test_bedrock_streaming_chat_completion_does_not_block_the_event_loop(chat_history: ChatHistory) -> None:
+    """Reading the next event of a boto3 EventStream blocks, so it must not run on the event loop."""
+    import asyncio
+    import threading
+
+    read_started = threading.Event()
+    loop_ran_while_reading = threading.Event()
+    seen_while_reading: list[bool] = []
+
+    def event_stream():
+        yield {"messageStart": {"role": "assistant"}}
+        # Simulates waiting on the network for the next event. Only another task on the
+        # event loop can set the flag, which it can't do if this read blocks the loop.
+        read_started.set()
+        seen_while_reading.append(loop_ran_while_reading.wait(timeout=2))
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi!"}}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    async def other_task() -> None:
+        # Resumes on the event loop only once the read is waiting, so the flag can't be set
+        # before the read starts, and it can't be set at all if the read blocks the loop.
+        await asyncio.to_thread(read_started.wait, 5)
+        loop_ran_while_reading.set()
+
+    with patch.object(MockBedrockRuntimeClient, "converse_stream", return_value={"stream": event_stream()}):
+        bedrock_chat_completion = BedrockChatCompletion(
+            model_id="anthropic.claude",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> str:
+            text = ""
+            async for messages in bedrock_chat_completion.get_streaming_chat_message_contents(
+                chat_history=chat_history, settings=BedrockChatPromptExecutionSettings()
+            ):
+                text += str(messages[0])
+            return text
+
+        text, _ = await asyncio.gather(consume(), other_task())
+
+    assert text == "Hi!"
+    assert seen_while_reading == [True]

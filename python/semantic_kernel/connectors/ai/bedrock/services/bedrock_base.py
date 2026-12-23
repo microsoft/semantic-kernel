@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 from abc import ABC
+from collections.abc import AsyncGenerator, Iterable
 from typing import Any, ClassVar
 
 import boto3
@@ -8,6 +9,9 @@ from botocore.config import Config
 
 from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_model_provider import BedrockModelProvider
 from semantic_kernel.kernel_pydantic import KernelBaseModel
+from semantic_kernel.utils.async_utils import run_in_executor
+
+_STREAM_END = object()
 
 
 class BedrockBase(KernelBaseModel, ABC):
@@ -50,3 +54,14 @@ class BedrockBase(KernelBaseModel, ABC):
             bedrock_model_provider=bedrock_model_provider,
             **kwargs,
         )
+
+    @staticmethod
+    async def _iterate_stream(stream: Iterable[Any]) -> AsyncGenerator[Any, None]:
+        """Iterate a boto3 event stream without blocking the event loop.
+
+        Reading the next event from a boto3 EventStream is a blocking network read,
+        so each read runs in the default executor.
+        """
+        iterator = iter(stream)
+        while (event := await run_in_executor(None, next, iterator, _STREAM_END)) is not _STREAM_END:
+            yield event
