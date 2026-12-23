@@ -47,6 +47,32 @@ def test_init_fail():
         )
 
 
+def test_init_raises_import_error_when_pybars4_missing(monkeypatch):
+    """When pybars4 is absent, HandlebarsPromptTemplate raises ImportError on init.
+
+    Simulates a missing install by poisoning sys.modules and reloading the module,
+    which re-runs the module-level try/except and sets _pybars_ready = False —
+    matching the actual behaviour when pybars4 is not in the environment.
+    """
+    import importlib
+    import sys
+
+    import semantic_kernel.prompt_template.handlebars_prompt_template as hbt_mod
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "pybars", None)
+        importlib.reload(hbt_mod)
+        with pytest.raises(ImportError, match="pybars4 is required for Handlebars template support"):
+            hbt_mod.HandlebarsPromptTemplate(
+                prompt_template_config=PromptTemplateConfig(
+                    name="test", description="test", template="{{input}}", template_format="handlebars"
+                )
+            )
+
+    # Restore the module to a working state so subsequent tests are unaffected.
+    importlib.reload(hbt_mod)
+
+
 def test_init_template_validation_fail():
     with pytest.raises(ValueError):
         HandlebarsPromptTemplate(
