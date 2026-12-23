@@ -16,8 +16,10 @@ from qdrant_client.models import (
     Filter,
     Fusion,
     FusionQuery,
+    IsNullCondition,
     MatchAny,
     MatchValue,
+    PayloadField,
     PointStruct,
     Prefetch,
     QueryResponse,
@@ -393,8 +395,12 @@ class QdrantCollection(
                         # NOT IN: left not in right
                         return Filter(must_not=[FieldCondition(key=left, match=MatchAny(any=right))])
                     case ast.Eq():
+                        if right is None:
+                            return IsNullCondition(is_null=PayloadField(key=left))
                         return FieldCondition(key=left, match=MatchValue(value=right))
                     case ast.NotEq():
+                        if right is None:
+                            return Filter(must_not=[IsNullCondition(is_null=PayloadField(key=left))])
                         return Filter(must_not=[FieldCondition(key=left, match=MatchValue(value=right))])
                     case ast.Gt():
                         return FieldCondition(key=left, range=Range(gt=right))
