@@ -23,6 +23,7 @@ from semantic_kernel.contents.chat_history import ChatHistory
 from semantic_kernel.contents.function_call_content import FunctionCallContent
 from semantic_kernel.contents.streaming_chat_message_content import StreamingChatMessageContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
+from semantic_kernel.contents.utils.finish_reason import FinishReason
 from semantic_kernel.exceptions import KernelFunctionAlreadyExistsError, KernelServiceNotFoundError
 from semantic_kernel.exceptions.content_exceptions import FunctionCallInvalidArgumentsException
 from semantic_kernel.exceptions.kernel_exceptions import (
@@ -1422,3 +1423,83 @@ async def test_invoke_stream_returns_function_results_with_auto_function_calling
     assert len(result.value) == 1
     assert result.value[0].role == AuthorRole.ASSISTANT
     assert str(result.value[0]) == "Clam chowder"
+
+
+def _bedrock_stream_kernel(with_tool_call: bool) -> Kernel:
+    """A kernel whose Bedrock service streams like the Converse API, where only delta chunks set the attempt."""
+    from semantic_kernel.connectors.ai.bedrock import BedrockChatCompletion
+
+    def stream(events: list[dict]) -> dict:
+        return {"stream": iter(events)}
+
+    def end(stop_reason: str) -> list[dict]:
+        return [
+            {"contentBlockStop": {"contentBlockIndex": 0}},
+            {"messageStop": {"stopReason": stop_reason}},
+            {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}}},
+        ]
+
+    answer = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Clam "}}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "chowder"}}},
+        *end("end_turn"),
+    ]
+    tool_call = [
+        {"messageStart": {"role": "assistant"}},
+        {
+            "contentBlockStart": {
+                "contentBlockIndex": 0,
+                "start": {"toolUse": {"toolUseId": "call_1", "name": "menu-get_special"}},
+            }
+        },
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"toolUse": {"input": "{}"}}}},
+        *end("tool_use"),
+    ]
+    turns = [stream(tool_call), stream(answer)] if with_tool_call else [stream(answer)]
+
+    runtime_client = MagicMock()
+    runtime_client.converse_stream.side_effect = turns
+
+    class MenuPlugin:
+        @kernel_function
+        def get_special(self) -> str:
+            return "Clam chowder"
+
+    kernel = Kernel()
+    kernel.add_service(
+        BedrockChatCompletion(model_id="amazon.nova-lite-v1:0", runtime_client=runtime_client, client=MagicMock())
+    )
+    kernel.add_plugin(MenuPlugin(), "menu")
+    return kernel
+
+
+@pytest.mark.parametrize("with_tool_call", [False, True], ids=["no_tool_call", "tool_call"])
+async def test_stream_function_results_keep_bedrock_answer(with_tool_call: bool):
+    from semantic_kernel.connectors.ai.bedrock import BedrockChatPromptExecutionSettings
+
+    settings = BedrockChatPromptExecutionSettings(function_choice_behavior=FunctionChoiceBehavior.Auto())
+    function = KernelFunctionFromPrompt(
+        function_name="special", prompt="What is the special?", prompt_execution_settings=settings
+    )
+
+    for responses in (
+        [
+            response
+            async for response in _bedrock_stream_kernel(with_tool_call).invoke_prompt_stream(
+                "What is the special?", arguments=KernelArguments(settings=settings), return_function_results=True
+            )
+        ],
+        [
+            response
+            async for response in _bedrock_stream_kernel(with_tool_call).invoke_stream(
+                function, return_function_results=True
+            )
+        ],
+    ):
+        result = responses[-1]
+        assert isinstance(result, FunctionResult)
+        assert len(result.value) == 1
+        assert result.value[0].role == AuthorRole.ASSISTANT
+        assert str(result.value[0]) == "Clam chowder"
+        assert result.value[0].finish_reason == FinishReason.STOP

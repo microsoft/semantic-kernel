@@ -319,21 +319,32 @@ class Kernel(KernelFilterExtension, KernelFunctionExtension, KernelServicesExten
         With auto function calling the stream holds several messages: the tool call turn, the tool results
         and the next model turn. Those can't be added together, so the combination restarts at each new
         message and the result holds the last message of each choice, as the non-streaming invoke returns.
+
+        Some connectors leave ``function_invoke_attempt`` unset on chunks that carry no content (Bedrock's
+        message start, message stop and metadata events), so an unset attempt belongs to the current message.
         """
         output_function_result: list["StreamingContentMixin"] = []
+        attempts: dict[int, int] = {}
         for result in function_result:
             for choice in result:
                 if not isinstance(choice, StreamingContentMixin):
                     continue
+                attempt = choice.function_invoke_attempt if isinstance(choice, StreamingChatMessageContent) else None
                 if len(output_function_result) <= choice.choice_index:
                     output_function_result.append(copy(choice))
+                    if attempt is not None:
+                        attempts[choice.choice_index] = attempt
                     continue
                 current = output_function_result[choice.choice_index]
+                previous_attempt = attempts.get(choice.choice_index)
+                if attempt is not None:
+                    attempts[choice.choice_index] = attempt
                 if (
                     isinstance(current, StreamingChatMessageContent)
                     and isinstance(choice, StreamingChatMessageContent)
                     and (
-                        current.role != choice.role or current.function_invoke_attempt != choice.function_invoke_attempt
+                        (current.role and choice.role and current.role != choice.role)
+                        or (attempt is not None and previous_attempt is not None and attempt != previous_attempt)
                     )
                 ):
                     output_function_result[choice.choice_index] = copy(choice)
