@@ -154,16 +154,9 @@ class Kernel(KernelFilterExtension, KernelFunctionExtension, KernelServicesExten
                 yield stream_message
 
         if return_function_results:
-            output_function_result: list["StreamingContentMixin"] = []
-            for result in function_result:
-                for choice in result:
-                    if not isinstance(choice, StreamingContentMixin):
-                        continue
-                    if len(output_function_result) <= choice.choice_index:
-                        output_function_result.append(copy(choice))
-                    else:
-                        output_function_result[choice.choice_index] += choice
-            yield FunctionResult(function=function.metadata, value=output_function_result)
+            yield FunctionResult(
+                function=function.metadata, value=self._combine_streaming_function_results(function_result)
+            )
 
     async def invoke(
         self,
@@ -313,16 +306,40 @@ class Kernel(KernelFilterExtension, KernelFunctionExtension, KernelServicesExten
             yield stream_message
 
         if return_function_results:
-            output_function_result: list["StreamingContentMixin"] = []
-            for result in function_result:
-                for choice in result:
-                    if not isinstance(choice, StreamingContentMixin):
-                        continue
-                    if len(output_function_result) <= choice.choice_index:
-                        output_function_result.append(copy(choice))
-                    else:
-                        output_function_result[choice.choice_index] += choice
-            yield FunctionResult(function=function.metadata, value=output_function_result)
+            yield FunctionResult(
+                function=function.metadata, value=self._combine_streaming_function_results(function_result)
+            )
+
+    @staticmethod
+    def _combine_streaming_function_results(
+        function_result: list[list["StreamingContentMixin"] | Any],
+    ) -> list["StreamingContentMixin"]:
+        """Combine the streamed chunks into one content per choice.
+
+        With auto function calling the stream holds several messages: the tool call turn, the tool results
+        and the next model turn. Those can't be added together, so the combination restarts at each new
+        message and the result holds the last message of each choice, as the non-streaming invoke returns.
+        """
+        output_function_result: list["StreamingContentMixin"] = []
+        for result in function_result:
+            for choice in result:
+                if not isinstance(choice, StreamingContentMixin):
+                    continue
+                if len(output_function_result) <= choice.choice_index:
+                    output_function_result.append(copy(choice))
+                    continue
+                current = output_function_result[choice.choice_index]
+                if (
+                    isinstance(current, StreamingChatMessageContent)
+                    and isinstance(choice, StreamingChatMessageContent)
+                    and (
+                        current.role != choice.role or current.function_invoke_attempt != choice.function_invoke_attempt
+                    )
+                ):
+                    output_function_result[choice.choice_index] = copy(choice)
+                else:
+                    output_function_result[choice.choice_index] = current + choice
+        return output_function_result
 
     async def invoke_function_call(
         self,
