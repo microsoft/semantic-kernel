@@ -33,7 +33,7 @@ internal static class AgentMessageFactory
         return
             message.Items
                 .OfType<FileReferenceContent>()
-                .Where(fileContent => fileContent.Tools?.Any() ?? false)
+                .Where(fileContent => fileContent.Tools is { Count: > 0 })
                 .Select(
                     fileContent =>
                         new MessageAttachment(fileContent.FileId, [.. GetToolDefinition(fileContent.Tools!)]));

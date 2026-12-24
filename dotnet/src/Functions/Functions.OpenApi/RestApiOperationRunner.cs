@@ -196,7 +196,7 @@ internal sealed class RestApiOperationRunner
         var url = this._urlFactory?.Invoke(operation, arguments, options) ?? this.BuildsOperationUrl(operation, arguments, options?.ServerUrlOverride, options?.ApiHostUrl, exclusions?.Parameters);
 
         var validatedAddresses = await ServerUrlValidator.ValidateAsync(
-            url, this._serverUrlValidationOptions, cancellationToken).ConfigureAwait(false);
+            url, this._serverUrlValidationOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var headers = this._headersFactory?.Invoke(operation, arguments, options) ?? operation.BuildHeaders(arguments, exclusions?.Parameters);
 
