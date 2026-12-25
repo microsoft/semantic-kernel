@@ -10,7 +10,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack, _AsyncGenera
 from datetime import timedelta
 from functools import partial
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
 from mcp import types
 from mcp.client.session import ClientSession
@@ -51,6 +51,7 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+TSessionResult = TypeVar("TSessionResult")
 
 # region: Helpers
 
@@ -276,6 +277,8 @@ class MCPPluginBase:
         self._mcp_registered_names: dict[str, tuple[str, str]] = {}
         self._current_task: asyncio.Task | None = None
         self._stop_event: asyncio.Event | None = None
+        self._http_error_status: int | None = None
+        self._http_error_event: asyncio.Event | None = None
 
     async def __aenter__(self) -> Self:
         """Enter the context manager."""
@@ -314,12 +317,88 @@ class MCPPluginBase:
             if self._current_task:
                 # After the signal, wait for the task to close the exit stack.
                 await self._current_task
+        except asyncio.CancelledError:
+            # A mid-session transport failure can cancel the background connect task.
+            if self._stop_event is None or not self._stop_event.is_set():
+                raise
+            logger.debug("MCP connect task was cancelled while closing plugin '%s'.", self.name)
+        except Exception:
+            logger.exception("Error while closing MCP plugin '%s'.", self.name)
         finally:
             self._current_task = None
             self.session = None
+            self._http_error_status = None
+            self._http_error_event = None
+
+    def _wrap_httpx_client_factory(self, factory: Callable[..., Any] | None = None) -> Callable[..., Any]:
+        """Wrap an HTTPX client factory so transport HTTP errors can unblock pending MCP requests."""
+
+        def httpx_client_factory(
+            headers: dict[str, str] | None = None,
+            timeout: Any = None,
+            auth: Any = None,
+        ) -> Any:
+            if factory is None:
+                from mcp.shared._httpx_utils import create_mcp_http_client
+
+                client = create_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
+            else:
+                client = factory(headers=headers, timeout=timeout, auth=auth)
+            response_hooks = client.event_hooks.setdefault("response", [])
+            response_hooks.append(self._on_http_response)
+            return client
+
+        return httpx_client_factory
+
+    async def _on_http_response(self, response: Any) -> None:
+        """Record failed MCP HTTP POST responses that the transport would otherwise swallow."""
+        request = getattr(response, "request", None)
+        method = getattr(request, "method", "")
+        status_code = getattr(response, "status_code", None)
+        # 404 is mapped by the MCP SDK to a session error; other POST failures can hang the caller.
+        if method != "POST" or not isinstance(status_code, int) or status_code < 400 or status_code == 404:
+            return
+        self._http_error_status = status_code
+        if self._http_error_event is not None:
+            self._http_error_event.set()
+
+    def _raise_if_http_transport_failed(self) -> None:
+        """Raise a function execution error when the MCP HTTP transport refused a request."""
+        status_code = self._http_error_status
+        if status_code is None:
+            return
+        if status_code in (401, 403):
+            raise FunctionExecutionException(f"MCP server refused the request with HTTP {status_code}.")
+        raise FunctionExecutionException(f"MCP server returned HTTP {status_code}.")
+
+    async def _await_session_operation(self, operation: Awaitable[TSessionResult]) -> TSessionResult:
+        """Await an MCP session operation, failing promptly if the HTTP transport reports an error."""
+        self._raise_if_http_transport_failed()
+        if self._http_error_event is None:
+            return await operation
+
+        operation_task = asyncio.ensure_future(operation)
+        error_task = asyncio.create_task(self._http_error_event.wait())
+        try:
+            done, _pending = await asyncio.wait(
+                {operation_task, error_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if error_task in done and not operation_task.done():
+                operation_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await operation_task
+                self._raise_if_http_transport_failed()
+            return await operation_task
+        finally:
+            error_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await error_task
 
     async def _inner_connect(self, ready_event: asyncio.Event) -> None:
         try:
+            self._http_error_status = None
+            self._http_error_event = asyncio.Event()
             if not self.session:
                 try:
                     transport = await self._exit_stack.enter_async_context(self.get_mcp_client())
@@ -345,7 +424,7 @@ class MCPPluginBase:
                         "Failed to create a session. Please check your configuration."
                     ) from ex
                 try:
-                    await session.initialize()
+                    await self._await_session_operation(session.initialize())
                 except Exception as ex:
                     raise KernelPluginInvalidConfigurationError(
                         "Failed to initialize session. Please check your configuration."
@@ -354,7 +433,7 @@ class MCPPluginBase:
             elif self.session._request_id == 0:
                 # If the session is not initialized, we need to reinitialize it
                 try:
-                    await self.session.initialize()
+                    await self._await_session_operation(self.session.initialize())
                 except Exception as ex:
                     raise KernelPluginInvalidConfigurationError(
                         "Failed to initialize session. Please check your configuration."
@@ -367,8 +446,10 @@ class MCPPluginBase:
 
             if logger.level != logging.NOTSET:
                 try:
-                    await self.session.set_logging_level(
-                        next(level for level, value in LOG_LEVEL_MAPPING.items() if value == logger.level)
+                    await self._await_session_operation(
+                        self.session.set_logging_level(
+                            next(level for level, value in LOG_LEVEL_MAPPING.items() if value == logger.level)
+                        )
                     )
                 except Exception:
                     logger.warning("Failed to set log level to %s", logger.level)
@@ -574,7 +655,7 @@ class MCPPluginBase:
     async def load_prompts(self):
         """Load prompts from the MCP server."""
         try:
-            prompt_list = await self.session.list_prompts()
+            prompt_list = await self._await_session_operation(self.session.list_prompts())
         except Exception:
             prompt_list = None
         for prompt in prompt_list.prompts if prompt_list else []:
@@ -593,7 +674,7 @@ class MCPPluginBase:
     async def load_tools(self):
         """Load tools from the MCP server."""
         try:
-            tool_list = await self.session.list_tools()
+            tool_list = await self._await_session_operation(self.session.list_tools())
         except Exception:
             tool_list = None
         # Create methods with the kernel_function decorator for each tool
@@ -626,8 +707,12 @@ class MCPPluginBase:
                 "Tools are not loaded for this server, please set load_tools=True in the constructor."
             )
         try:
-            return _mcp_call_tool_result_to_kernel_contents(await self.session.call_tool(tool_name, arguments=kwargs))
+            return _mcp_call_tool_result_to_kernel_contents(
+                await self._await_session_operation(self.session.call_tool(tool_name, arguments=kwargs))
+            )
         except McpError:
+            raise
+        except FunctionExecutionException:
             raise
         except Exception as ex:
             raise FunctionExecutionException(f"Failed to call tool '{tool_name}'.") from ex
@@ -643,9 +728,11 @@ class MCPPluginBase:
                 "Prompts are not loaded for this server, please set load_prompts=True in the constructor."
             )
         try:
-            prompt_result = await self.session.get_prompt(prompt_name, arguments=kwargs)
+            prompt_result = await self._await_session_operation(self.session.get_prompt(prompt_name, arguments=kwargs))
             return [_mcp_prompt_message_to_kernel_content(message) for message in prompt_result.messages]
         except McpError:
+            raise
+        except FunctionExecutionException:
             raise
         except Exception as ex:
             raise FunctionExecutionException(f"Failed to call prompt '{prompt_name}'.") from ex
@@ -818,6 +905,7 @@ class MCPSsePlugin(MCPPluginBase):
             args["sse_read_timeout"] = self.sse_read_timeout
         if self._client_kwargs:
             args.update(self._client_kwargs)
+        args["httpx_client_factory"] = self._wrap_httpx_client_factory(args.get("httpx_client_factory"))
         return sse_client(**args)
 
 
@@ -905,6 +993,7 @@ class MCPStreamableHttpPlugin(MCPPluginBase):
             args["terminate_on_close"] = self.terminate_on_close
         if self._client_kwargs:
             args.update(self._client_kwargs)
+        args["httpx_client_factory"] = self._wrap_httpx_client_factory(args.get("httpx_client_factory"))
         return streamablehttp_client(**args)
 
 
