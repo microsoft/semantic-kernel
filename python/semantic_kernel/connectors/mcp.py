@@ -313,13 +313,18 @@ class MCPPluginBase:
             # Signal the stop event, which asks the _inner_connect
             # method to close the session with the exit stack
             self._stop_event.set()
+        current_task = asyncio.current_task()
+        connection_task = self._current_task
         try:
-            if self._current_task:
+            if connection_task:
                 # After the signal, wait for the task to close the exit stack.
-                await self._current_task
+                await connection_task
         except asyncio.CancelledError:
-            # A mid-session transport failure can cancel the background connect task.
-            if self._stop_event is None or not self._stop_event.is_set():
+            # wait_for()/caller cancellation must still propagate. Only swallow
+            # CancelledError when the background connection task itself was cancelled.
+            if current_task is not None and current_task.cancelling():
+                raise
+            if connection_task is None or not connection_task.cancelled():
                 raise
             logger.debug("MCP connect task was cancelled while closing plugin '%s'.", self.name)
         except Exception:
@@ -344,14 +349,25 @@ class MCPPluginBase:
                 client = create_mcp_http_client(headers=headers, timeout=timeout, auth=auth)
             else:
                 client = factory(headers=headers, timeout=timeout, auth=auth)
-            response_hooks = client.event_hooks.setdefault("response", [])
-            response_hooks.append(self._on_http_response)
+            # Wrap send() rather than response hooks: hooks also observe intermediate
+            # 401/403 challenge responses that an auth handler may retry successfully.
+            original_send = client.send
+
+            async def send_recording_final_response(request: Any, *args: Any, **kwargs: Any) -> Any:
+                response = await original_send(request, *args, **kwargs)
+                await self._on_http_response(response)
+                return response
+
+            client.send = send_recording_final_response  # type: ignore[method-assign]
             return client
 
         return httpx_client_factory
 
     async def _on_http_response(self, response: Any) -> None:
-        """Record failed MCP HTTP POST responses that the transport would otherwise swallow."""
+        """Record failed MCP HTTP POST responses that the transport would otherwise swallow.
+
+        This is invoked with the final response after any HTTPX auth retries complete.
+        """
         request = getattr(response, "request", None)
         method = getattr(request, "method", "")
         status_code = getattr(response, "status_code", None)
@@ -391,9 +407,11 @@ class MCPPluginBase:
                 self._raise_if_http_transport_failed()
             return await operation_task
         finally:
-            error_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await error_task
+            for task in (operation_task, error_task):
+                if not task.done():
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
 
     async def _inner_connect(self, ready_event: asyncio.Event) -> None:
         try:
