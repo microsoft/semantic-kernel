@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+from contextlib import suppress
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -410,7 +411,9 @@ async def test_with_kwargs_sse(mock_session, mock_client, list_tool_calls, kerne
         description="Test MCP Plugin",
         url="http://localhost:8080/sse",
     ) as plugin:
-        mock_client.assert_called_once_with(url="http://localhost:8080/sse")
+        mock_client.assert_called_once()
+        assert mock_client.call_args.kwargs["url"] == "http://localhost:8080/sse"
+        assert callable(mock_client.call_args.kwargs["httpx_client_factory"])
         loaded_plugin = kernel.add_plugin(plugin)
         assert loaded_plugin is not None
         assert loaded_plugin.name == "TestMCPPlugin"
@@ -442,7 +445,9 @@ async def test_with_kwargs_streamablehttp(mock_session, mock_client, list_tool_c
         description="Test MCP Plugin",
         url="http://localhost:8080/mcp",
     ) as plugin:
-        mock_client.assert_called_once_with(url="http://localhost:8080/mcp")
+        mock_client.assert_called_once()
+        assert mock_client.call_args.kwargs["url"] == "http://localhost:8080/mcp"
+        assert callable(mock_client.call_args.kwargs["httpx_client_factory"])
         loaded_plugin = kernel.add_plugin(plugin)
         assert loaded_plugin is not None
         assert loaded_plugin.name == "TestMCPPlugin"
@@ -465,11 +470,11 @@ def test_streamablehttp_client_forwards_zero_timeouts(mock_streamablehttp_client
 
     assert plugin.get_mcp_client() is mock_streamablehttp_client.return_value
 
-    mock_streamablehttp_client.assert_called_once_with(
-        url="http://localhost:8080/mcp",
-        timeout=0.0,
-        sse_read_timeout=0.0,
-    )
+    mock_streamablehttp_client.assert_called_once()
+    assert mock_streamablehttp_client.call_args.kwargs["url"] == "http://localhost:8080/mcp"
+    assert mock_streamablehttp_client.call_args.kwargs["timeout"] == 0.0
+    assert mock_streamablehttp_client.call_args.kwargs["sse_read_timeout"] == 0.0
+    assert callable(mock_streamablehttp_client.call_args.kwargs["httpx_client_factory"])
 
 
 async def test_kernel_as_mcp_server(kernel: "Kernel", decorated_native_function, custom_plugin_class):
@@ -1022,3 +1027,196 @@ async def test_mcp_prompt_optional_arguments_are_not_required():
     result = await kernel.invoke(function, code="x = 1")
     assert str(result) == "review this"
     plugin.session.get_prompt.assert_awaited_once_with("review", arguments={"code": "x = 1"})
+
+
+async def test_mcp_call_tool_fails_promptly_on_mocked_http_401():
+    plugin = MCPStreamableHttpPlugin(name="depot", url="http://localhost:8080/mcp")
+    plugin.session = AsyncMock(spec=ClientSession)
+    plugin._http_error_event = asyncio.Event()
+
+    async def hang_until_cancelled(*args, **kwargs):
+        await asyncio.sleep(30)
+        raise AssertionError("tool call should have been cancelled after HTTP 401")
+
+    plugin.session.call_tool.side_effect = hang_until_cancelled
+
+    async def emit_unauthorized():
+        await asyncio.sleep(0.05)
+        response = MagicMock()
+        response.request.method = "POST"
+        response.status_code = 401
+        await plugin._on_http_response(response)
+
+    trigger = asyncio.create_task(emit_unauthorized())
+    with pytest.raises(FunctionExecutionException, match="HTTP 401"):
+        await asyncio.wait_for(plugin.call_tool("lookup_order", order_id="10021"), timeout=1)
+    await trigger
+
+
+async def test_mcp_call_tool_still_succeeds_without_http_error():
+    plugin = MCPStreamableHttpPlugin(name="depot", url="http://localhost:8080/mcp")
+    plugin.session = AsyncMock(spec=ClientSession)
+    plugin._http_error_event = asyncio.Event()
+    plugin.session.call_tool.return_value = types.CallToolResult(
+        content=[types.TextContent(type="text", text="order 10021 is shipped")]
+    )
+
+    result = await asyncio.wait_for(plugin.call_tool("lookup_order", order_id="10021"), timeout=1)
+
+    assert result[0].text == "order 10021 is shipped"
+
+
+async def test_mcp_request_timeout_is_passed_to_client_session():
+    mock_session = AsyncMock(spec=ClientSession)
+    mock_session._request_id = 1
+    mock_session.initialize = AsyncMock()
+    mock_session.list_tools.return_value = ListToolsResult(tools=[])
+    mock_session.list_prompts.return_value = types.ListPromptsResult(prompts=[])
+
+    with (
+        patch("semantic_kernel.connectors.mcp.streamablehttp_client") as mock_client,
+        patch("semantic_kernel.connectors.mcp.ClientSession") as mock_session_cls,
+    ):
+        mock_generator = MagicMock()
+        mock_generator.__aenter__.return_value = (MagicMock(), MagicMock(), MagicMock())
+        mock_generator.__aexit__.return_value = (MagicMock(), MagicMock(), MagicMock())
+        mock_client.return_value = mock_generator
+        mock_session_cls.return_value.__aenter__.return_value = mock_session
+
+        async with MCPStreamableHttpPlugin(
+            name="depot",
+            url="http://localhost:8080/mcp",
+            request_timeout=30,
+        ):
+            assert mock_session_cls.call_args.kwargs["read_timeout_seconds"].total_seconds() == 30
+
+
+async def test_mcp_streamable_http_mid_session_401_does_not_hang():
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response
+
+    mcp_server = FastMCP("depot")
+
+    @mcp_server.tool()
+    def lookup_order(order_id: str) -> str:
+        return f"order {order_id} is shipped"
+
+    state = {"revoke": False}
+
+    class RevokeMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if state["revoke"]:
+                return Response("unauthorized", status_code=401)
+            return await call_next(request)
+
+    app = mcp_server.streamable_http_app()
+    app.add_middleware(RevokeMiddleware)
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+    server = uvicorn.Server(config)
+    server_task = asyncio.create_task(server.serve())
+    try:
+        while not server.started:
+            await asyncio.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with MCPStreamableHttpPlugin(name="depot", url=f"http://127.0.0.1:{port}/mcp") as plugin:
+            first = await asyncio.wait_for(plugin.lookup_order(order_id="10021"), timeout=5)
+            assert first[0].text == "order 10021 is shipped"
+
+            state["revoke"] = True
+            with pytest.raises(FunctionExecutionException, match="HTTP 401"):
+                await asyncio.wait_for(plugin.lookup_order(order_id="10021"), timeout=5)
+    finally:
+        server.should_exit = True
+        await server_task
+
+
+async def test_mcp_oauth_401_challenge_then_successful_retry_does_not_fail_session():
+    import httpx
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import Response
+
+    mcp_server = FastMCP("depot")
+
+    @mcp_server.tool()
+    def lookup_order(order_id: str) -> str:
+        return f"order {order_id} is shipped"
+
+    class ChallengeOnceMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if request.headers.get("authorization") != "Bearer retry-token":
+                return Response("unauthorized", status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            return await call_next(request)
+
+    class RetryAuth(httpx.Auth):
+        async def async_auth_flow(self, request):
+            response = yield request
+            if response.status_code == 401:
+                request.headers["Authorization"] = "Bearer retry-token"
+                yield request
+
+    app = mcp_server.streamable_http_app()
+    app.add_middleware(ChallengeOnceMiddleware)
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+    server = uvicorn.Server(config)
+    server_task = asyncio.create_task(server.serve())
+    try:
+        while not server.started:
+            await asyncio.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with MCPStreamableHttpPlugin(
+            name="depot",
+            url=f"http://127.0.0.1:{port}/mcp",
+            auth=RetryAuth(),
+        ) as plugin:
+            result = await asyncio.wait_for(plugin.lookup_order(order_id="10021"), timeout=5)
+            assert result[0].text == "order 10021 is shipped"
+            assert plugin._http_error_status is None
+    finally:
+        server.should_exit = True
+        await server_task
+
+
+async def test_mcp_cancelling_in_flight_call_cancels_underlying_operation():
+    plugin = MCPStreamableHttpPlugin(name="depot", url="http://localhost:8080/mcp")
+    plugin.session = AsyncMock(spec=ClientSession)
+    plugin._http_error_event = asyncio.Event()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def hang_until_cancelled(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    plugin.session.call_tool.side_effect = hang_until_cancelled
+    call_task = asyncio.create_task(plugin.call_tool("lookup_order", order_id="10021"))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    call_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call_task
+    await asyncio.wait_for(cancelled.wait(), timeout=1)
+
+
+async def test_mcp_close_propagates_caller_cancellation():
+    plugin = MCPStreamableHttpPlugin(name="depot", url="http://localhost:8080/mcp")
+    plugin._stop_event = asyncio.Event()
+
+    async def hang_until_cancelled():
+        await asyncio.sleep(30)
+
+    connection_task = asyncio.create_task(hang_until_cancelled())
+    plugin._current_task = connection_task
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(plugin.close(), timeout=0.1)
+    connection_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await connection_task
