@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+import chromadb
 import pytest
 from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
@@ -87,7 +88,33 @@ async def test_chroma_collection_upsert(chroma_collection, mock_client):
     records = [{"id": "1", "vector": [0.1, 0.2, 0.3, 0.4, 0.5], "content": "test document"}]
     ids = await chroma_collection.upsert(records)
     assert ids == ["1"]
-    mock_client.get_collection().add.assert_called_once()
+    mock_client.get_collection().upsert.assert_called_once()
+
+
+async def test_chroma_collection_upsert_updates_an_existing_record(definition):
+    """Uses an in-memory Chroma, because Chroma's add skips an id it already holds without an error."""
+    collection = ChromaCollection(
+        collection_name="test_upsert_existing_record",
+        record_type=dict,
+        definition=definition,
+        client=chromadb.EphemeralClient(),
+    )
+    await collection.ensure_collection_exists()
+    try:
+        await collection.upsert({"id": "1", "content": "old", "vector": [1.0, 0.0, 0.0, 0.0, 0.0]})
+
+        keys = await collection.upsert([
+            {"id": "1", "content": "new", "vector": [0.0, 1.0, 0.0, 0.0, 0.0]},
+            {"id": "2", "content": "other", "vector": [0.0, 0.0, 1.0, 0.0, 0.0]},
+        ])
+
+        assert keys == ["1", "2"]
+        updated = await collection.get("1", include_vectors=True)
+        assert updated["content"] == "new"
+        assert list(updated["vector"]) == [0.0, 1.0, 0.0, 0.0, 0.0]
+        assert (await collection.get("2"))["content"] == "other"
+    finally:
+        await collection.ensure_collection_deleted()
 
 
 async def test_chroma_collection_get(chroma_collection, mock_client):
