@@ -955,6 +955,10 @@ class PostgresCollection(
                         case ast.NotIn():
                             return sql.SQL("{} NOT IN {}").format(left, right)
                         case ast.Eq():
+                            fields = (ast.Attribute, ast.Name)
+                            if isinstance(left_node, fields) and isinstance(right_node, fields):
+                                # Two NULL fields are equal, like None == None.
+                                return sql.SQL("{} IS NOT DISTINCT FROM {}").format(left, right)
                             return sql.SQL("{} = {}").format(left, right)
                         case ast.NotEq():
                             # NULL-safe, so rows with a NULL field match like in the other connectors.
