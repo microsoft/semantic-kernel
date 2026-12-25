@@ -223,8 +223,11 @@ class RestApiOperation:
         """Build the URL for the operation."""
         server_url = self.get_server_url(server_url_override, api_host_url, arguments)
         path = self.build_path(self.path, arguments)
+        # urljoin reads a colon in the first segment, as in "/text:analyze", as the end of a URL scheme
+        # once the leading slash is gone. A "./" prefix keeps such a path relative (RFC 3986, section 4.2).
+        relative_path = f"./{path.lstrip('/')}" if path.startswith("/") else path
         try:
-            request_url = urljoin(server_url, path.lstrip("/"))
+            request_url = urljoin(server_url, relative_path)
         except Exception as e:
             raise FunctionExecutionException(f"Error building the URL for the operation {self.id}: {e!s}") from e
         self._ensure_request_target_matches_server(server_url, request_url)

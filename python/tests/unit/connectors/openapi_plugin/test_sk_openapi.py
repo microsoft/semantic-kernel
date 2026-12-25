@@ -631,6 +631,26 @@ def test_build_operation_url_allows_same_server_path():
     assert operation.build_operation_url({}) == "https://example.com/api/resources/item"
 
 
+@pytest.mark.parametrize(
+    ("path", "expected_url"),
+    [
+        ("/text:analyze", "https://example.com/api/text:analyze"),
+        ("/{resource}:cancel", "https://example.com/api/jobs:cancel"),
+        ("/text:analyze/results", "https://example.com/api/text:analyze/results"),
+    ],
+)
+def test_build_operation_url_allows_colon_in_first_path_segment(path, expected_url):
+    # Custom-method paths such as "/text:analyze" are relative to the server, the part before the
+    # colon must not be read as a URL scheme.
+    parameters = [
+        RestApiParameter(name="resource", type="string", location=RestApiParameterLocation.PATH, is_required=False)
+    ]
+    operation = RestApiOperation(
+        id="test", method="POST", servers=["https://example.com/api"], path=path, params=parameters
+    )
+    assert operation.build_operation_url({"resource": "jobs"}) == expected_url
+
+
 def test_build_operation_url_rejects_same_authority_base_path_escape():
     # An absolute path on the same authority but outside the configured base path must be rejected,
     # so a request cannot be moved to a different route even when scheme, host, and port all match.
