@@ -30,13 +30,14 @@ OpenAI Assistant Agents are created in the following way:
 
 ```python
 from semantic_kernel.agents import OpenAIAssistantAgent
+from semantic_kernel.connectors.ai.open_ai import OpenAISettings
 
 # Create the client using OpenAI resources and configuration
 client = OpenAIAssistantAgent.create_client()
 
 # Create the assistant definition
 definition = await client.beta.assistants.create(
-    model=AzureOpenAISettings().chat_deployment_name
+    model=OpenAISettings().chat_model_id,
     instructions="<instructions>",
     name="<name>",
 )
@@ -51,8 +52,8 @@ agent = OpenAIAssistantAgent(
 thread = None
 
 # Invoke the agent
-async for content in agent.invoke(messages="user input", thread=thread):
-    print(f"# {content.role}: {content.content}")
+async for response in agent.invoke(messages="user input", thread=thread):
+    print(f"# {response.role}: {response.content}")
     # Grab the thread from the response to continue with the current context
     thread = response.thread
 ```
@@ -71,13 +72,14 @@ Alternatively, you can pass the `api_version` parameter when creating an `AzureA
 
 ```python
 from semantic_kernel.agents import AzureAssistantAgent
+from semantic_kernel.connectors.ai.open_ai import AzureOpenAISettings
 
 # Create the client using Azure OpenAI resources and configuration
 client = AzureAssistantAgent.create_client()
 
 # Create the assistant definition
 definition = await client.beta.assistants.create(
-    model=AzureOpenAISettings().chat_deployment_name
+    model=AzureOpenAISettings().chat_deployment_name,
     instructions="<instructions>",
     name="<name>",
 )
@@ -92,8 +94,8 @@ agent = AzureAssistantAgent(
 thread = None
 
 # Invoke the agent
-async for content in agent.invoke(messages="user input", thread=thread):
-    print(f"# {content.role}: {content.content}")
+async for response in agent.invoke(messages="user input", thread=thread):
+    print(f"# {response.role}: {response.content}")
     # Grab the thread from the response to continue with the current context
     thread = response.thread
 ```

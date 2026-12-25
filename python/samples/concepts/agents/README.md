@@ -81,7 +81,7 @@ for user_input in USER_INPUTS:
     print(f"# User: {user_input}")
     # 3. Invoke the agent for a response
     response = await agent.get_response(
-        message=user_input,
+        messages=user_input,
         thread=thread,
     )
     print(f"# {response.name}: {response}")
