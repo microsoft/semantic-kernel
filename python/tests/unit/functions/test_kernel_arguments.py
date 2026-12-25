@@ -179,3 +179,13 @@ def test_kernel_arguments_ror_operator_with_invalid_type(lhs):
     """Test the __ror__ operator with an invalid type raises TypeError."""
     with pytest.raises(TypeError):
         lhs | KernelArguments()
+
+
+def test_kernel_arguments_does_not_change_the_settings_dict_passed_in():
+    first = PromptExecutionSettings(service_id="s1")
+    second = PromptExecutionSettings(service_id="s2")
+    settings = {"s1": first}
+    kargs = KernelArguments(settings=settings)
+    kargs |= KernelArguments(settings=second)
+    assert settings == {"s1": first}
+    assert kargs.execution_settings == {"s1": first, "s2": second}
