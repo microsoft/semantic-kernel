@@ -7,7 +7,7 @@ from qdrant_client.async_qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Datatype, Distance, FieldCondition, Filter, MatchValue, VectorParams
 
 from semantic_kernel.connectors.qdrant import QdrantCollection, QdrantStore
-from semantic_kernel.data.vector import DistanceFunction, VectorStoreField
+from semantic_kernel.data.vector import DistanceFunction, VectorStoreCollectionDefinition, VectorStoreField
 from semantic_kernel.exceptions import (
     VectorSearchExecutionException,
     VectorStoreInitializationException,
@@ -105,6 +105,14 @@ def mock_get(collection):
 def mock_delete():
     with patch(f"{BASE_PATH}.delete") as mock_delete:
         yield mock_delete
+
+
+@fixture(autouse=True)
+def mock_get_collection():
+    with patch(f"{BASE_PATH}.get_collection") as mock_get_collection:
+        params = VectorParams(size=5, distance=Distance.COSINE, datatype=Datatype.FLOAT32)
+        mock_get_collection.return_value = MagicMock(config=MagicMock(params=MagicMock(vectors={"vector": params})))
+        yield mock_get_collection
 
 
 @fixture(autouse=True)
@@ -342,3 +350,92 @@ async def test_search_filter(collection, mock_search):
 async def test_search_fail(collection):
     with raises(VectorSearchExecutionException, match="Search requires a vector."):
         await collection.search(include_vectors=False)
+
+
+async def test_default_search_converts_qdrant_cosine_similarity_to_distance(collection, mock_search):
+    from qdrant_client.models import ScoredPoint
+
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.DEFAULT
+
+    mock_search.return_value = MagicMock(
+        points=[
+            ScoredPoint(id="id1", version=1, score=1.0, payload={"content": "exact"}),
+            ScoredPoint(id="id2", version=1, score=0.0, payload={"content": "ortho"}),
+            ScoredPoint(id="id3", version=1, score=-1.0, payload={"content": "opposite"}),
+        ]
+    )
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], include_vectors=False, top=3)
+    scores = [result.score async for result in results.results]
+    assert scores == [0.0, 1.0, 2.0]
+
+
+async def test_cosine_similarity_search_keeps_qdrant_scores(collection, mock_search):
+    from qdrant_client.models import ScoredPoint
+
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.COSINE_SIMILARITY
+
+    mock_search.return_value = MagicMock(
+        points=[
+            ScoredPoint(id="id1", version=1, score=1.0, payload={"content": "exact"}),
+            ScoredPoint(id="id2", version=1, score=-1.0, payload={"content": "opposite"}),
+        ]
+    )
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], include_vectors=False, top=2)
+    scores = [result.score async for result in results.results]
+    assert scores == [1.0, -1.0]
+
+
+async def test_create_index_supports_cosine_distance(collection, mock_ensure_collection_exists):
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.COSINE_DISTANCE
+    await collection.ensure_collection_exists()
+    mock_ensure_collection_exists.assert_called_once()
+    vectors_config = mock_ensure_collection_exists.call_args.kwargs["vectors_config"]
+    assert vectors_config["vector"].distance == Distance.COSINE
+
+
+async def test_custom_deserializer_receives_raw_qdrant_score(qdrant_unit_test_env, mock_search, mock_get_collection):
+    from qdrant_client.models import ScoredPoint
+
+    seen_scores: list[float] = []
+
+    def deserialize(records, **kwargs):
+        deserialized = []
+        for record in records:
+            seen_scores.append(record.score)
+            deserialized.append({"id": record.id, "content": record.payload["content"], "raw_score": record.score})
+        return deserialized[0]
+
+    definition = VectorStoreCollectionDefinition(
+        fields=[
+            VectorStoreField("key", name="id", type="str"),
+            VectorStoreField("data", name="content", type="str"),
+            VectorStoreField(
+                "vector",
+                name="vector",
+                dimensions=5,
+                distance_function=DistanceFunction.DEFAULT,
+            ),
+        ],
+        deserialize=deserialize,
+    )
+    collection = QdrantCollection(
+        record_type=dict,
+        collection_name="test",
+        definition=definition,
+        env_file_path="test.env",
+    )
+    mock_search.return_value = MagicMock(
+        points=[ScoredPoint(id="id1", version=1, score=1.0, payload={"content": "exact"})]
+    )
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], include_vectors=False, top=1)
+    result = await anext(results.results)
+
+    assert seen_scores == [1.0]
+    assert result.record["raw_score"] == 1.0
+    assert result.score == 0.0

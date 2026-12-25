@@ -63,10 +63,17 @@ TKey = TypeVar("TKey", bound=str | int)
 
 DISTANCE_FUNCTION_MAP: Final[dict[DistanceFunction, Distance]] = {
     DistanceFunction.COSINE_SIMILARITY: Distance.COSINE,
+    DistanceFunction.COSINE_DISTANCE: Distance.COSINE,
     DistanceFunction.DOT_PROD: Distance.DOT,
     DistanceFunction.EUCLIDEAN_DISTANCE: Distance.EUCLID,
     DistanceFunction.MANHATTAN: Distance.MANHATTAN,
     DistanceFunction.DEFAULT: Distance.COSINE,
+}
+# Qdrant Distance.COSINE returns cosine similarity (higher is closer). Semantic Kernel's
+# DEFAULT and COSINE_DISTANCE use cosine distance (lower is closer), matching InMemory and Postgres.
+COSINE_DISTANCE_FUNCTIONS: Final[set[DistanceFunction]] = {
+    DistanceFunction.DEFAULT,
+    DistanceFunction.COSINE_DISTANCE,
 }
 INDEX_KIND_MAP: Final[dict[IndexKind, str]] = {
     IndexKind.HNSW: "hnsw",
@@ -125,7 +132,17 @@ class QdrantCollection(
     VectorSearch[TKey, TModel],
     Generic[TKey, TModel],
 ):
-    """A QdrantCollection is a memory collection that uses Qdrant as the backend."""
+    """A QdrantCollection is a memory collection that uses Qdrant as the backend.
+
+    When the queried vector uses Qdrant's cosine metric and the field distance function is
+    DEFAULT or COSINE_DISTANCE, search results expose cosine distance (`1.0 - similarity`)
+    so scores match other Semantic Kernel connectors. COSINE_SIMILARITY keeps the original
+    Qdrant similarity scores.
+
+    `score_threshold` is forwarded to Qdrant and stays in native Qdrant units. For cosine
+    collections that unit is similarity, so a maximum cosine distance of `0.2` corresponds
+    to `score_threshold=0.8`.
+    """
 
     qdrant_client: AsyncQdrantClient
     named_vectors: bool
@@ -303,6 +320,7 @@ class QdrantCollection(
                 **kwargs,
             )
             results = points.points
+            convert_scores = await self._should_convert_cosine_scores(vector_field)
         else:
             # Hybrid search: vector + keywords (RRF fusion)
             # 1. Get keywords and text field
@@ -352,15 +370,53 @@ class QdrantCollection(
                 **kwargs,
             )
             results = points.points
+            convert_scores = False
+
+        async def search_results():
+            async for item in self._get_vector_search_results_from_results(results, options):
+                score = item.score
+                if convert_scores and score is not None:
+                    score = 1.0 - float(score)
+                yield VectorSearchResult(record=item.record, score=score)
 
         return KernelSearchResults(
-            results=self._get_vector_search_results_from_results(results, options),
+            results=search_results(),
             total_count=len(results) if options.include_total_count else None,
         )
 
     @override
     def _get_record_from_result(self, result: ScoredPoint | QueryResponse) -> Any:
         return result
+
+    async def _get_vector_distance_metric(self, vector_field: Any) -> Distance | None:
+        """Return the Qdrant distance metric of the vector being queried."""
+        cache: dict[str, Distance] = getattr(self, "_vector_distance_metrics", {})
+        self._vector_distance_metrics = cache
+        cache_key = (vector_field.storage_name or vector_field.name) if self.named_vectors else ""
+        if cache_key in cache:
+            return cache[cache_key]
+        try:
+            collection_info = await self.qdrant_client.get_collection(self.collection_name)
+            vectors = collection_info.config.params.vectors
+            if isinstance(vectors, dict):
+                params = vectors.get(cache_key) if self.named_vectors else next(iter(vectors.values()), None)
+            else:
+                params = vectors
+            metric = getattr(params, "distance", None)
+        except Exception:
+            logger.debug("Unable to inspect Qdrant collection metric for '%s'.", self.collection_name, exc_info=True)
+            metric = DISTANCE_FUNCTION_MAP.get(vector_field.distance_function)
+        if isinstance(metric, Distance):
+            cache[cache_key] = metric
+            return metric
+        return None
+
+    async def _should_convert_cosine_scores(self, vector_field: Any) -> bool:
+        """Return whether Qdrant cosine similarity scores should be converted to cosine distance."""
+        if vector_field.distance_function not in COSINE_DISTANCE_FUNCTIONS:
+            return False
+        metric = await self._get_vector_distance_metric(vector_field)
+        return metric == Distance.COSINE
 
     @override
     def _get_score_from_result(self, result: ScoredPoint) -> float:
