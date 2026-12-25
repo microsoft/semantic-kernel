@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from pytest import approx, fixture
+from qdrant_client.models import Distance, VectorParams
 
 from semantic_kernel.connectors.in_memory import InMemoryCollection
 from semantic_kernel.connectors.qdrant import QdrantCollection
@@ -155,3 +156,17 @@ async def test_explicit_cosine_distance_and_similarity_scores():
         assert distance_scores["opposite"] == approx(2.0, abs=1e-5)
         assert similarity_scores["exact"] == approx(1.0, abs=1e-5)
         assert similarity_scores["opposite"] == approx(-1.0, abs=1e-5)
+
+
+async def test_default_field_backed_by_dot_metric_keeps_raw_scores():
+    async with QdrantCollection(
+        record_type=ScoreRecord, collection_name="dot_override", location=":memory:"
+    ) as collection:
+        await collection.ensure_collection_exists(
+            vectors_config={"vector": VectorParams(size=4, distance=Distance.DOT)}
+        )
+        await collection.upsert([ScoreRecord(1, "scaled", [2.0, 0.0, 0.0, 0.0])])
+        results = await collection.search(vector=SCORE_QUERY, top=1)
+        result = await anext(results.results)
+        assert result.record.tag == "scaled"
+        assert result.score == approx(2.0, abs=1e-5)
