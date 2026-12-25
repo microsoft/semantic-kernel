@@ -63,10 +63,17 @@ TKey = TypeVar("TKey", bound=str | int)
 
 DISTANCE_FUNCTION_MAP: Final[dict[DistanceFunction, Distance]] = {
     DistanceFunction.COSINE_SIMILARITY: Distance.COSINE,
+    DistanceFunction.COSINE_DISTANCE: Distance.COSINE,
     DistanceFunction.DOT_PROD: Distance.DOT,
     DistanceFunction.EUCLIDEAN_DISTANCE: Distance.EUCLID,
     DistanceFunction.MANHATTAN: Distance.MANHATTAN,
     DistanceFunction.DEFAULT: Distance.COSINE,
+}
+# Qdrant Distance.COSINE returns cosine similarity (higher is closer). Semantic Kernel's
+# DEFAULT and COSINE_DISTANCE use cosine distance (lower is closer), matching InMemory and Postgres.
+COSINE_DISTANCE_FUNCTIONS: Final[set[DistanceFunction]] = {
+    DistanceFunction.DEFAULT,
+    DistanceFunction.COSINE_DISTANCE,
 }
 INDEX_KIND_MAP: Final[dict[IndexKind, str]] = {
     IndexKind.HNSW: "hnsw",
@@ -302,7 +309,7 @@ class QdrantCollection(
                 offset=options.skip,
                 **kwargs,
             )
-            results = points.points
+            results = self._normalize_vector_search_scores(points.points, vector_field.distance_function)
         else:
             # Hybrid search: vector + keywords (RRF fusion)
             # 1. Get keywords and text field
@@ -361,6 +368,30 @@ class QdrantCollection(
     @override
     def _get_record_from_result(self, result: ScoredPoint | QueryResponse) -> Any:
         return result
+
+    def _normalize_vector_search_scores(
+        self,
+        results: Sequence[ScoredPoint],
+        distance_function: DistanceFunction | None,
+    ) -> list[ScoredPoint]:
+        """Convert Qdrant cosine similarity scores to cosine distance when required.
+
+        Args:
+            results: The scored points returned by Qdrant.
+            distance_function: The distance function configured on the searched vector field.
+
+        Returns:
+            The scored points with scores aligned to Semantic Kernel distance semantics.
+        """
+        if distance_function not in COSINE_DISTANCE_FUNCTIONS:
+            return list(results)
+        normalized: list[ScoredPoint] = []
+        for point in results:
+            if point.score is None:
+                normalized.append(point)
+                continue
+            normalized.append(point.model_copy(update={"score": 1.0 - float(point.score)}))
+        return normalized
 
     @override
     def _get_score_from_result(self, result: ScoredPoint) -> float:

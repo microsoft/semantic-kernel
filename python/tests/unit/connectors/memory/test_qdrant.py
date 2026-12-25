@@ -342,3 +342,49 @@ async def test_search_filter(collection, mock_search):
 async def test_search_fail(collection):
     with raises(VectorSearchExecutionException, match="Search requires a vector."):
         await collection.search(include_vectors=False)
+
+
+async def test_default_search_converts_qdrant_cosine_similarity_to_distance(collection, mock_search):
+    from qdrant_client.models import ScoredPoint
+
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.DEFAULT
+
+    mock_search.return_value = MagicMock(
+        points=[
+            ScoredPoint(id="id1", version=1, score=1.0, payload={"content": "exact"}),
+            ScoredPoint(id="id2", version=1, score=0.0, payload={"content": "ortho"}),
+            ScoredPoint(id="id3", version=1, score=-1.0, payload={"content": "opposite"}),
+        ]
+    )
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], include_vectors=False, top=3)
+    scores = [result.score async for result in results.results]
+    assert scores == [0.0, 1.0, 2.0]
+
+
+async def test_cosine_similarity_search_keeps_qdrant_scores(collection, mock_search):
+    from qdrant_client.models import ScoredPoint
+
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.COSINE_SIMILARITY
+
+    mock_search.return_value = MagicMock(
+        points=[
+            ScoredPoint(id="id1", version=1, score=1.0, payload={"content": "exact"}),
+            ScoredPoint(id="id2", version=1, score=-1.0, payload={"content": "opposite"}),
+        ]
+    )
+
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], include_vectors=False, top=2)
+    scores = [result.score async for result in results.results]
+    assert scores == [1.0, -1.0]
+
+
+async def test_create_index_supports_cosine_distance(collection, mock_ensure_collection_exists):
+    for field in collection.definition.vector_fields:
+        field.distance_function = DistanceFunction.COSINE_DISTANCE
+    await collection.ensure_collection_exists()
+    mock_ensure_collection_exists.assert_called_once()
+    vectors_config = mock_ensure_collection_exists.call_args.kwargs["vectors_config"]
+    assert vectors_config["vector"].distance == Distance.COSINE
