@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.Graph" />
     <PackageReference Include="Microsoft.Graph.Core" />
     <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" />
