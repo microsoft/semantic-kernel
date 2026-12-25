@@ -417,6 +417,12 @@ async def test_search_filters(
         (["lambda x: x.id > 1", "lambda x: None != x.tenant"], {2, 3}),
         ("lambda x: None == x.tenant == None", {1, 4}),
         ("lambda x: x.tenant == ''", {3}),
+        ("lambda x: x.tenant != 'value'", {1, 3, 4}),
+        ("lambda x: not (x.tenant == 'value')", {1, 3, 4}),
+        ("lambda x: not (x.id > 1 and x.tenant == 'value')", {1, 3, 4}),
+        ("lambda x: x.tenant == x.tenant", {1, 2, 3, 4}),
+        ("lambda x: not (x.tenant == x.tenant)", set()),
+        ("lambda x: x.tenant != x.tenant", set()),
     ],
 )
 async def test_search_null_filters(

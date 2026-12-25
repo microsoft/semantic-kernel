@@ -955,9 +955,14 @@ class PostgresCollection(
                         case ast.NotIn():
                             return sql.SQL("{} NOT IN {}").format(left, right)
                         case ast.Eq():
+                            fields = (ast.Attribute, ast.Name)
+                            if isinstance(left_node, fields) and isinstance(right_node, fields):
+                                # Two NULL fields are equal, like None == None.
+                                return sql.SQL("{} IS NOT DISTINCT FROM {}").format(left, right)
                             return sql.SQL("{} = {}").format(left, right)
                         case ast.NotEq():
-                            return sql.SQL("{} <> {}").format(left, right)
+                            # NULL-safe, so rows with a NULL field match like in the other connectors.
+                            return sql.SQL("{} IS DISTINCT FROM {}").format(left, right)
                         case ast.Gt():
                             return sql.SQL("{} > {}").format(left, right)
                         case ast.GtE():
@@ -977,7 +982,8 @@ class PostgresCollection(
                 case ast.UnaryOp():
                     match node.op:
                         case ast.Not():
-                            return sql.SQL("NOT ({})").format(parse(node.operand))
+                            # IS NOT TRUE keeps rows where the operand is NULL (SQL UNKNOWN), as NOT drops them.
+                            return sql.SQL("({}) IS NOT TRUE").format(parse(node.operand))
                         case ast.UAdd() | ast.USub() | ast.Invert():
                             raise NotImplementedError("Unary +, -, ~ are not supported in PostgreSQL filters.")
                 case ast.Attribute() | ast.Name():
