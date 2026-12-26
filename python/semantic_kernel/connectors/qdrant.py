@@ -405,7 +405,7 @@ class QdrantCollection(
             metric = getattr(params, "distance", None)
         except Exception:
             logger.debug("Unable to inspect Qdrant collection metric for '%s'.", self.collection_name, exc_info=True)
-            metric = DISTANCE_FUNCTION_MAP.get(vector_field.distance_function)
+            return None
         if isinstance(metric, Distance):
             cache[cache_key] = metric
             return metric

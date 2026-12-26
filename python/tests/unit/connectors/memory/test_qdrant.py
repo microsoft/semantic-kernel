@@ -352,7 +352,9 @@ async def test_search_fail(collection):
         await collection.search(include_vectors=False)
 
 
-async def test_default_search_converts_qdrant_cosine_similarity_to_distance(collection, mock_search):
+async def test_default_search_converts_qdrant_cosine_similarity_to_distance(
+    collection, mock_search, mock_get_collection
+):
     from qdrant_client.models import ScoredPoint
 
     for field in collection.definition.vector_fields:

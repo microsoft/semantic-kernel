@@ -170,3 +170,35 @@ async def test_default_field_backed_by_dot_metric_keeps_raw_scores():
         result = await anext(results.results)
         assert result.record.tag == "scaled"
         assert result.score == approx(2.0, abs=1e-5)
+
+
+async def test_transient_get_collection_failure_keeps_raw_dot_scores_and_retries():
+    async with QdrantCollection(
+        record_type=ScoreRecord, collection_name="dot_retry", location=":memory:"
+    ) as collection:
+        await collection.ensure_collection_exists(
+            vectors_config={"vector": VectorParams(size=4, distance=Distance.DOT)}
+        )
+        await collection.upsert([ScoreRecord(1, "scaled", [2.0, 0.0, 0.0, 0.0])])
+
+        original_get_collection = collection.qdrant_client.get_collection
+        call_count = 0
+
+        async def flaky_get_collection(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                raise TimeoutError("transient get_collection failure")
+            return await original_get_collection(*args, **kwargs)
+
+        collection.qdrant_client.get_collection = flaky_get_collection
+
+        scores = []
+        for _ in range(3):
+            results = await collection.search(vector=SCORE_QUERY, top=1)
+            result = await anext(results.results)
+            scores.append(result.score)
+
+        assert scores == [approx(2.0, abs=1e-5), approx(2.0, abs=1e-5), approx(2.0, abs=1e-5)]
+        assert call_count == 2
+        assert collection._vector_distance_metrics["vector"] == Distance.DOT
