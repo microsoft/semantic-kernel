@@ -161,26 +161,63 @@ public sealed class RestApiOperation
     /// <param name="arguments">The operation arguments.</param>
     /// <param name="serverUrlOverride">Override for REST API operation server url.</param>
     /// <param name="apiHostUrl">The URL of REST API host.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The operation Url.</returns>
-    internal Uri BuildOperationUrl(IDictionary<string, object?> arguments, Uri? serverUrlOverride = null, Uri? apiHostUrl = null)
+    internal Uri BuildOperationUrl(IDictionary<string, object?> arguments, Uri? serverUrlOverride = null, Uri? apiHostUrl = null, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var serverUrl = this.GetServerUrl(serverUrlOverride, apiHostUrl, arguments);
 
-        var path = this.BuildPath(this.Path, arguments);
+        var path = this.BuildPath(this.Path, arguments, excludedParameters);
 
-        return new Uri(serverUrl, $"{path.TrimStart('/')}");
+        var url = new Uri(serverUrl, $"{path.TrimStart('/')}");
+
+        EnsureRequestTargetMatchesServer(serverUrl, url);
+
+        return url;
+    }
+
+    /// <summary>
+    /// Verifies that URI construction did not move the request off the configured server. A selected
+    /// operation path must resolve to a request on the same scheme, host, and port and within the
+    /// server's base path. Otherwise an absolute or authority-changing operation path (for example
+    /// "https://another-host/admin") could redirect a credential-bearing request to an unintended
+    /// target even though it carries no dot-segment. This complements <see cref="ValidatePathSegments"/>
+    /// so operation selection, path validation, and request construction share one canonical target.
+    /// </summary>
+    /// <param name="serverUrl">The configured server URL.</param>
+    /// <param name="requestUrl">The request URL produced by combining the server URL and operation path.</param>
+    private static void EnsureRequestTargetMatchesServer(Uri serverUrl, Uri requestUrl)
+    {
+        var serverAuthority = serverUrl.GetLeftPart(UriPartial.Authority);
+        var requestAuthority = requestUrl.GetLeftPart(UriPartial.Authority);
+
+        if (!string.Equals(serverAuthority, requestAuthority, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new KernelException($"The operation path resolves to '{requestAuthority}', which does not match the configured server '{serverAuthority}'.");
+        }
+
+        // GetServerUrl guarantees a trailing slash, so the server's base path always ends with '/'.
+        var basePath = serverUrl.AbsolutePath;
+        var requestPath = requestUrl.AbsolutePath;
+
+        if (!string.Equals(requestPath, basePath.TrimEnd('/'), StringComparison.Ordinal) &&
+            !requestPath.StartsWith(basePath, StringComparison.Ordinal))
+        {
+            throw new KernelException($"The operation path resolves to '{requestPath}', which is outside the configured server base path '{basePath}'.");
+        }
     }
 
     /// <summary>
     /// Builds operation request headers.
     /// </summary>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The request headers.</returns>
-    internal IDictionary<string, string> BuildHeaders(IDictionary<string, object?> arguments)
+    internal IDictionary<string, string> BuildHeaders(IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var headers = new Dictionary<string, string>();
 
-        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Header);
+        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Header && excludedParameters?.Contains(p) != true);
 
         foreach (var parameter in parameters)
         {
@@ -211,12 +248,13 @@ public sealed class RestApiOperation
     /// Builds the operation query string.
     /// </summary>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The query string.</returns>
-    internal string BuildQueryString(IDictionary<string, object?> arguments)
+    internal string BuildQueryString(IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters = null)
     {
         var segments = new List<string>();
 
-        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Query);
+        var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Query && excludedParameters?.Contains(p) != true);
 
         foreach (var parameter in parameters)
         {
@@ -281,13 +319,19 @@ public sealed class RestApiOperation
     /// </summary>
     /// <param name="pathTemplate">The original path template.</param>
     /// <param name="arguments">The operation arguments.</param>
+    /// <param name="excludedParameters">Parameters removed by the filter.</param>
     /// <returns>The path.</returns>
-    private string BuildPath(string pathTemplate, IDictionary<string, object?> arguments)
+    private string BuildPath(string pathTemplate, IDictionary<string, object?> arguments, HashSet<RestApiParameter>? excludedParameters)
     {
         var parameters = this.Parameters.Where(p => p.Location == RestApiParameterLocation.Path);
 
         foreach (var parameter in parameters)
         {
+            if (excludedParameters?.Contains(parameter) == true)
+            {
+                throw new KernelException($"Cannot build the path for operation '{this.Id}' because path parameter '{parameter.Name}' was removed by the parameter filter.");
+            }
+
             var argument = this.GetArgumentForParameter(arguments, parameter);
             if (argument == null)
             {
@@ -420,6 +464,27 @@ public sealed class RestApiOperation
     /// <param name="path">The path to validate.</param>
     private static void ValidatePathSegments(string path)
     {
+        if (ContainsDotSegment(path))
+        {
+            throw new KernelException($"Path '{path}' contains a dot-segment, which could lead to path traversal.");
+        }
+    }
+
+    /// <summary>
+    /// Determines whether the supplied path contains a dot-segment (. or ..), including percent-encoded
+    /// forms (e.g. "%2e%2e") that <see cref="Uri"/> canonicalizes at request time. This is used both to
+    /// reject such paths when building a request URL and to exclude them during operation selection so an
+    /// encoded dot-segment cannot bypass an include/exclude operation-selection filter.
+    /// </summary>
+    /// <param name="path">The path to inspect.</param>
+    /// <returns><see langword="true"/> if the path contains a dot-segment; otherwise, <see langword="false"/>.</returns>
+    internal static bool ContainsDotSegment(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
         // Split on the structural path separator first.
         foreach (var rawSegment in path.Split('/'))
         {
@@ -443,10 +508,12 @@ public sealed class RestApiOperation
             {
                 if (segment == "." || segment == "..")
                 {
-                    throw new KernelException($"Path '{path}' contains a dot-segment, which could lead to path traversal.");
+                    return true;
                 }
             }
         }
+
+        return false;
     }
 
     private IDictionary<string, object?> _extensions = s_emptyDictionary;

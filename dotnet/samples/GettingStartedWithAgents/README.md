@@ -22,34 +22,38 @@ The getting started with agents examples include:
 
 Example|Description
 ---|---
-[Step01_Agent](./dotnet/samples/GettingStartedWithAgents/Step01_Agent.cs)|How to create and use an agent.
-[Step02_Plugins](./dotnet/samples/GettingStartedWithAgents/Step02_Plugins.cs)|How to associate plug-ins with an agent.
-[Step03_Chat](./dotnet/samples/GettingStartedWithAgents/Step03_Chat.cs)|How to create a conversation between agents.
-[Step04_KernelFunctionStrategies](./dotnet/samples/GettingStartedWithAgents/Step04_KernelFunctionStrategies.cs)|How to utilize a `KernelFunction` as a _chat strategy_.
-[Step05_JsonResult](./dotnet/samples/GettingStartedWithAgents/Step05_JsonResult.cs)|How to have an agent produce JSON.
-[Step06_DependencyInjection](./dotnet/samples/GettingStartedWithAgents/Step06_DependencyInjection.cs)|How to define dependency injection patterns for agents.
-[Step07_Telemetry](./dotnet/samples/GettingStartedWithAgents/Step07_Telemetry.cs)|How to enable logging for agents.
+[Step01_Agent](./Step01_Agent.cs)|How to create and use an agent.
+[Step02_Plugins](./Step02_Plugins.cs)|How to associate plug-ins with an agent.
+[Step03_Chat](./Step03_Chat.cs)|How to create a conversation between agents.
+[Step04_KernelFunctionStrategies](./Step04_KernelFunctionStrategies.cs)|How to utilize a `KernelFunction` as a _chat strategy_.
+[Step05_JsonResult](./Step05_JsonResult.cs)|How to have an agent produce JSON.
+[Step06_DependencyInjection](./Step06_DependencyInjection.cs)|How to define dependency injection patterns for agents.
+[Step07_Telemetry](./Step07_Telemetry.cs)|How to enable logging for agents.
 
-### Open AI Assistant
+### Foundry Prompt Agent
+
+A Microsoft Foundry Prompt Agent is a versioned agent definition (model, instructions, and tools) stored in a Foundry project. These examples use one through a `ChatCompletionAgent`. They replace the Open AI Assistant examples, because OpenAI shut down the Assistants API on August 26, 2026.
 
 Example|Description
 ---|---
-[Step01_Assistant](./dotnet/samples/GettingStartedWithAgents/OpenAIAssistant/Step01_Assistant.cs)|How to create an Open AI Assistant agent.
-[Step02_Assistant_Plugins](./dotnet/samples/GettingStartedWithAgents/OpenAIAssistant/Step02_Assistant_Plugins.cs)|How to associate plug-ins with an Open AI Assistant agent.
-[Step03_Assistant_Vision](./dotnet/samples/GettingStartedWithAgents/OpenAIAssistant/Step03_Assistant_Vision.cs)|How to provide an image as input to an Open AI Assistant agent.
-[Step04_AssistantTool_CodeInterpreter_](./dotnet/samples/GettingStartedWithAgents/OpenAIAssistant/Step04_AssistantTool_CodeInterpreter.cs)|How to use the code-interpreter tool for an Open AI Assistant agent.
-[Step05_AssistantTool_FileSearch](./dotnet/samples/GettingStartedWithAgents/OpenAIAssistant/Step05_AssistantTool_FileSearch.cs)|How to use the file-search tool for an Open AI Assistant agent.
+[Step01_FoundryPromptAgent](./FoundryPromptAgent/Step01_FoundryPromptAgent.cs)|How to use a Foundry Prompt Agent with templatized instructions.
+[Step02_FoundryPromptAgent_Plugins](./FoundryPromptAgent/Step02_FoundryPromptAgent_Plugins.cs)|How to associate plug-ins with a Foundry Prompt Agent.
+[Step03_FoundryPromptAgent_Vision](./FoundryPromptAgent/Step03_FoundryPromptAgent_Vision.cs)|How to provide an image as input to a Foundry Prompt Agent.
+[Step04_FoundryPromptAgentTool_CodeInterpreter](./FoundryPromptAgent/Step04_FoundryPromptAgentTool_CodeInterpreter.cs)|How to use the code-interpreter tool for a Foundry Prompt Agent.
+[Step05_FoundryPromptAgentTool_FileSearch](./FoundryPromptAgent/Step05_FoundryPromptAgentTool_FileSearch.cs)|How to use the file-search tool for a Foundry Prompt Agent.
+[Step06_FoundryPromptAgentTool_Function](./FoundryPromptAgent/Step06_FoundryPromptAgentTool_Function.cs)|How to store function tools on a Foundry Prompt Agent and check them later.
+[Step07_FoundryPromptAgent_Declarative](./FoundryPromptAgent/Step07_FoundryPromptAgent_Declarative.cs)|How to declaratively create an agent that uses a Foundry Prompt Agent.
 
 ### Azure AI Agent
 
 Example|Description
 ---|---
-[Step01_AzureAIAgent](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step01_AzureAIAgent.cs)|How to create an `AzureAIAgent`.
-[Step02_AzureAIAgent_Plugins](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step02_AzureAIAgent_Plugins.cs)|How to associate plug-ins with an `AzureAIAgent`.
-[Step03_AzureAIAgent_Chat](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step03_AzureAIAgent_Chat.cs)|How create a conversation with `AzureAIAgent`s.
-[Step04_AzureAIAgent_CodeInterpreter](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step04_AzureAIAgent_CodeInterpreter.cs)|How to use the code-interpreter tool for an `AzureAIAgent`.
-[Step05_AzureAIAgent_FileSearch](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step05_AzureAIAgent_FileSearch.cs)|How to use the file-search tool for an `AzureAIAgent`.
-[Step06_AzureAIAgent_OpenAPI](./dotnet/samples/GettingStartedWithAgents/AzureAIAgent/Step06_AzureAIAgent_OpenAPI.cs)|How to use the Open API tool for an `AzureAIAgent`.
+[Step01_AzureAIAgent](./AzureAIAgent/Step01_AzureAIAgent.cs)|How to create an `AzureAIAgent`.
+[Step02_AzureAIAgent_Plugins](./AzureAIAgent/Step02_AzureAIAgent_Plugins.cs)|How to associate plug-ins with an `AzureAIAgent`.
+[Step03_AzureAIAgent_Vision](./AzureAIAgent/Step03_AzureAIAgent_Vision.cs)|How to provide an image as input to an `AzureAIAgent`.
+[Step04_AzureAIAgent_CodeInterpreter](./AzureAIAgent/Step04_AzureAIAgent_CodeInterpreter.cs)|How to use the code-interpreter tool for an `AzureAIAgent`.
+[Step05_AzureAIAgent_FileSearch](./AzureAIAgent/Step05_AzureAIAgent_FileSearch.cs)|How to use the file-search tool for an `AzureAIAgent`.
+[Step06_AzureAIAgent_OpenAPI](./AzureAIAgent/Step06_AzureAIAgent_OpenAPI.cs)|How to use the Open API tool for an `AzureAIAgent`.
 
 ### Bedrock Agent
 
@@ -77,19 +81,19 @@ Example|Description
 [Step01_Concurrent](./Orchestration/Step01_Concurrent.cs)|How to use a concurrent orchestration..
 [Step01a_ConcurrentWithStructuredOutput](./Orchestration/Step01a_ConcurrentWithStructuredOutput.cs)|How to use structured output (with concurrent orchestration).
 [Step02_Sequential](./Orchestration/Step02_Sequential.cs)|How to use sequential orchestration.
-[Step02a_Sequential](./Orchestration/Step02a_Sequential.cs)|How to cancel an orchestration (with sequential orchestration).
+[Step02a_SequentialCancellation](./Orchestration/Step02a_SequentialCancellation.cs)|How to cancel an orchestration (with sequential orchestration).
 [Step03_GroupChat](./Orchestration/Step03_GroupChat.cs)|How to use group-chat orchestration.
 [Step03a_GroupChatWithHumanInTheLoop](./Orchestration/Step03a_GroupChatWithHumanInTheLoop.cs)|How to use group-chat orchestration with human in the loop.
 [Step03b_GroupChatWithAIManager](./Orchestration/Step03b_GroupChatWithAIManager.cs)|How to use group-chat orchestration with a AI powered group-manager.
 [Step04_Handoff](./Orchestration/Step04_Handoff.cs)|How to use handoff orchestration.
-[Step04b_HandoffWithStructuredInput](./Orchestration/Step04b_HandoffWithStructuredInput.cs)|How to use structured input (with handoff orchestration).
+[Step04a_HandoffWithStructuredInput](./Orchestration/Step04a_HandoffWithStructuredInput.cs)|How to use structured input (with handoff orchestration).
 
 ## Legacy Agents
 
 Support for the OpenAI Assistant API was originally published in `Microsoft.SemanticKernel.Experimental.Agents` package:
 [Microsoft.SemanticKernel.Experimental.Agents](https://github.com/microsoft/semantic-kernel/tree/main/dotnet/src/Experimental/Agents)
 
-This package has been superseded by _Semantic Kernel Agents_, which includes support for Open AI Assistant agents.
+This package was superseded by _Semantic Kernel Agents_. OpenAI shut down the Assistants API on August 26, 2026, so the Open AI Assistant agent was removed. Use a Foundry Prompt Agent instead, as shown in the [Foundry Prompt Agent](#foundry-prompt-agent) examples.
 
 ## Running Examples with Filters
 
@@ -144,7 +148,7 @@ To set your secrets with .NET Secret Manager:
     dotnet user-secrets set "AzureOpenAI:ApiKey" "..."
     ```
 
-6. Or Azure AI:
+6. Or Azure AI (also used by the Foundry Prompt Agent examples, authenticated with the Azure CLI):
 
     ```
     dotnet user-secrets set "AzureAI:Endpoint" "..."

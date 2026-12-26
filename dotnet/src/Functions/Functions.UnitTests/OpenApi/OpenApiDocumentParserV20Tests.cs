@@ -45,7 +45,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         // Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var putOperation = restApi.Operations.Single(o => o.Id == "SetSecret");
         Assert.NotNull(putOperation);
@@ -64,7 +64,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
         Assert.Equal("The value of the secret.", valueProperty.Description);
         Assert.Equal("string", valueProperty.Type);
         Assert.NotNull(valueProperty.Properties);
-        Assert.False(valueProperty.Properties.Any());
+        Assert.Empty(valueProperty.Properties);
         Assert.NotNull(valueProperty.Schema);
         Assert.Equal("string", valueProperty.Schema.RootElement.GetProperty("type").GetString());
         Assert.Equal("The value of the secret.", valueProperty.Schema.RootElement.GetProperty("description").GetString());
@@ -75,7 +75,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
         Assert.Equal("attributes", attributesProperty.Description);
         Assert.Equal("object", attributesProperty.Type);
         Assert.NotNull(attributesProperty.Properties);
-        Assert.True(attributesProperty.Properties.Any());
+        Assert.NotEmpty(attributesProperty.Properties);
         Assert.NotNull(attributesProperty.Schema);
         Assert.Equal("object", attributesProperty.Schema.RootElement.GetProperty("type").GetString());
         Assert.Equal("attributes", attributesProperty.Schema.RootElement.GetProperty("description").GetString());
@@ -85,7 +85,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
         Assert.True(enabledProperty.IsRequired);
         Assert.Equal("Determines whether the object is enabled.", enabledProperty.Description);
         Assert.Equal("boolean", enabledProperty.Type);
-        Assert.False(enabledProperty.Properties?.Any());
+        Assert.Empty(enabledProperty.Properties);
         Assert.NotNull(enabledProperty.Schema);
         Assert.Equal("boolean", enabledProperty.Schema.RootElement.GetProperty("type").GetString());
         Assert.Equal("Determines whether the object is enabled.", enabledProperty.Schema.RootElement.GetProperty("description").GetString());
@@ -95,7 +95,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
         Assert.False(encryptedProperty.IsRequired);
         Assert.Equal("Determines whether the object is encrypted.", encryptedProperty.Description);
         Assert.Equal("boolean", encryptedProperty.Type);
-        Assert.False(encryptedProperty.Properties?.Any());
+        Assert.Empty(encryptedProperty.Properties);
         Assert.NotNull(encryptedProperty.Schema);
         Assert.Equal("boolean", encryptedProperty.Schema.RootElement.GetProperty("type").GetString());
         Assert.Equal("Determines whether the object is encrypted.", encryptedProperty.Schema.RootElement.GetProperty("description").GetString());
@@ -109,7 +109,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         // Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var putOperation = restApi.Operations.Single(o => o.Id == "SetSecret");
         Assert.NotNull(putOperation);
@@ -162,7 +162,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         // Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "Excuses");
         Assert.NotNull(operation);
@@ -217,7 +217,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
         var restApi = await this._sut.ParseAsync(this._openApiDocument);
 
         // Assert
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "SetSecret");
 
@@ -249,7 +249,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         // Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "Excuses");
         Assert.NotNull(operation);
@@ -290,7 +290,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         //Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "Excuses");
         Assert.NotNull(operation);
@@ -314,7 +314,7 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         //Assert
         Assert.NotNull(restApi.Operations);
-        Assert.True(restApi.Operations.Any());
+        Assert.NotEmpty(restApi.Operations);
 
         var operation = restApi.Operations.Single(o => o.Id == "TestDefaultValues");
         Assert.NotNull(operation);
@@ -436,6 +436,109 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
 
         Assert.Contains(restApiSpec.Operations, o => o.Id == "SetSecret");
         Assert.Contains(restApiSpec.Operations, o => o.Id == "GetSecret");
+    }
+
+    [Fact]
+    public async Task ItShouldNotOfferEncodedDotSegmentOperationsToSelectionPredicateAsync()
+    {
+        // Arrange - one regular operation and one whose path contains an encoded dot-segment
+        // ("%2e%2e") that canonicalizes to a path-traversal at request time. The selection
+        // predicate must compare a normalized value, so the encoded path cannot bypass an
+        // allow/deny operation-selection filter.
+        var document =
+        """
+        {
+            "swagger": "2.0",
+            "info": {
+                "title": "Test API",
+                "version": "1.0.0"
+            },
+            "paths": {
+                "/items": {
+                    "get": {
+                        "operationId": "GetItems",
+                        "summary": "Get items",
+                        "responses": {
+                            "200": {
+                                "description": "Successful response"
+                            }
+                        }
+                    }
+                },
+                "/resources/%2e%2e/admin": {
+                    "get": {
+                        "operationId": "GetAdmin",
+                        "summary": "Get admin",
+                        "responses": {
+                            "200": {
+                                "description": "Successful response"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        """;
+
+        var observedPaths = new List<string>();
+        var options = new OpenApiDocumentParserOptions
+        {
+            OperationSelectionPredicate = (context) =>
+            {
+                observedPaths.Add(context.Path);
+                return true;
+            }
+        };
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(document));
+
+        // Act
+        var restApiSpec = await this._sut.ParseAsync(stream, options);
+
+        // Assert - the regular operation is offered to the predicate and imported.
+        Assert.Contains("/items", observedPaths);
+        Assert.Contains(restApiSpec.Operations, o => o.Path == "/items");
+
+        // The encoded dot-segment operation is excluded before the predicate is consulted,
+        // so it cannot slip past an include/exclude operation-selection filter.
+        Assert.DoesNotContain("/resources/%2e%2e/admin", observedPaths);
+        Assert.DoesNotContain(restApiSpec.Operations, o => o.Path == "/resources/%2e%2e/admin");
+    }
+
+    [Fact]
+    public async Task ItShouldRejectDocumentWithNonRelativeOperationPathAsync()
+    {
+        // Arrange - an absolute / authority-changing operation path key would resolve to a request off
+        // the configured server. The OpenAPI reader rejects such a non-relative path key so it can
+        // never reach operation selection or request construction.
+        var document =
+        """
+        {
+            "swagger": "2.0",
+            "info": {
+                "title": "Test API",
+                "version": "1.0.0"
+            },
+            "paths": {
+                "https://evil.com/admin": {
+                    "get": {
+                        "operationId": "GetAdmin",
+                        "summary": "Get admin",
+                        "responses": {
+                            "200": {
+                                "description": "Successful response"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        """;
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(document));
+
+        // Act & Assert - a non-relative operation path key is rejected during parsing.
+        await Assert.ThrowsAsync<KernelException>(() => this._sut.ParseAsync(stream));
     }
 
     [Fact]
@@ -601,11 +704,11 @@ public sealed class OpenApiDocumentParserV20Tests : IDisposable
     private static RestApiParameter GetParameterMetadata(IList<RestApiOperation> operations, string operationId,
         RestApiParameterLocation location, string name)
     {
-        Assert.True(operations.Any());
+        Assert.NotEmpty(operations);
 
         var operation = operations.Single(o => o.Id == operationId);
         Assert.NotNull(operation.Parameters);
-        Assert.True(operation.Parameters.Any());
+        Assert.NotEmpty(operation.Parameters);
 
         var parameters = operation.Parameters.Where(p => p.Location == location);
 

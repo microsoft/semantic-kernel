@@ -1,6 +1,7 @@
 ﻿// Copyright (c) Microsoft. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -8,14 +9,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using Azure.Identity;
 using Azure.Monitor.OpenTelemetry.Exporter;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Agents;
 using Microsoft.SemanticKernel.ChatCompletion;
-using Microsoft.SemanticKernel.Connectors.AzureAIInference;
-using Microsoft.SemanticKernel.Connectors.Google;
 using Microsoft.SemanticKernel.Connectors.HuggingFace;
 using Microsoft.SemanticKernel.Connectors.MistralAI;
 using Microsoft.SemanticKernel.Connectors.OpenAI;
@@ -58,6 +58,7 @@ public sealed class Program
         using var meterProvider = Sdk.CreateMeterProviderBuilder()
             .SetResourceBuilder(resourceBuilder)
             .AddMeter("Microsoft.SemanticKernel*")
+            .AddMeter("Telemetry.Example")
             .AddAzureMonitorMetricExporter(options => options.ConnectionString = connectionString)
             .Build();
 
@@ -84,8 +85,6 @@ public sealed class Program
         Console.WriteLine("Write a poem about John Doe and translate it to Italian.");
         using (var _ = s_activitySource.StartActivity("Chat"))
         {
-            await RunAzureAIInferenceChatAsync(kernel);
-            Console.WriteLine();
             await RunAzureOpenAIChatAsync(kernel);
             Console.WriteLine();
             await RunGoogleAIChatAsync(kernel);
@@ -132,32 +131,7 @@ public sealed class Program
     private const string GoogleAIGeminiServiceKey = "GoogleAIGemini";
     private const string HuggingFaceServiceKey = "HuggingFace";
     private const string MistralAIServiceKey = "MistralAI";
-    private const string AzureAIInferenceServiceKey = "AzureAIInference";
-
     #region chat completion
-
-    private static async Task RunAzureAIInferenceChatAsync(Kernel kernel)
-    {
-        Console.WriteLine("============= Azure AI Inference Chat Completion =============");
-
-        if (TestConfiguration.AzureAIInference is null)
-        {
-            Console.WriteLine("Azure AI Inference is not configured. Skipping.");
-            return;
-        }
-
-        using var activity = s_activitySource.StartActivity(AzureAIInferenceServiceKey);
-        SetTargetService(kernel, AzureAIInferenceServiceKey);
-        try
-        {
-            await RunChatAsync(kernel);
-        }
-        catch (Exception ex)
-        {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            Console.WriteLine($"Error: {ex.Message}");
-        }
-    }
 
     private static async Task RunAzureOpenAIChatAsync(Kernel kernel)
     {
@@ -382,17 +356,22 @@ public sealed class Program
 
         if (TestConfiguration.GoogleAI is not null)
         {
-            builder.AddGoogleAIGeminiChatCompletion(
-                modelId: TestConfiguration.GoogleAI.Gemini.ModelId,
-                apiKey: TestConfiguration.GoogleAI.ApiKey,
-                serviceId: GoogleAIGeminiServiceKey);
+            builder.Services
+                .AddKeyedChatClient(
+                    GoogleAIGeminiServiceKey,
+                    new Google.GenAI.Client(apiKey: TestConfiguration.GoogleAI.ApiKey)
+                        .AsIChatClient(TestConfiguration.GoogleAI.Gemini.ModelId))
+                .UseOpenTelemetry(
+                    loggerFactory: loggerFactory,
+                    sourceName: "Telemetry.Example",
+                    configure: c => c.EnableSensitiveData = true);
         }
 
         if (TestConfiguration.HuggingFace is not null)
         {
             builder.AddHuggingFaceChatCompletion(
                 model: TestConfiguration.HuggingFace.ModelId,
-                endpoint: new Uri("https://api-inference.huggingface.co"),
+                endpoint: new Uri("https://router.huggingface.co/hf-inference"),
                 apiKey: TestConfiguration.HuggingFace.ApiKey,
                 serviceId: HuggingFaceServiceKey);
         }
@@ -403,30 +382,6 @@ public sealed class Program
                 modelId: TestConfiguration.MistralAI.ChatModelId,
                 apiKey: TestConfiguration.MistralAI.ApiKey,
                 serviceId: MistralAIServiceKey);
-        }
-
-        if (TestConfiguration.AzureAIInference is not null)
-        {
-            if (string.IsNullOrEmpty(TestConfiguration.AzureAIInference.ApiKey))
-            {
-                builder.AddAzureAIInferenceChatCompletion(
-                    modelId: TestConfiguration.AzureAIInference.ModelId,
-                    credential: new DefaultAzureCredential(),
-                    endpoint: TestConfiguration.AzureAIInference.Endpoint,
-                    serviceId: AzureAIInferenceServiceKey,
-                    openTelemetrySourceName: "Telemetry.Example",
-                    openTelemetryConfig: c => c.EnableSensitiveData = true);
-            }
-            else
-            {
-                builder.AddAzureAIInferenceChatCompletion(
-                    modelId: TestConfiguration.AzureAIInference.ModelId,
-                    apiKey: TestConfiguration.AzureAIInference.ApiKey,
-                    endpoint: TestConfiguration.AzureAIInference.Endpoint,
-                    serviceId: AzureAIInferenceServiceKey,
-                    openTelemetrySourceName: "Telemetry.Example",
-                    openTelemetryConfig: c => c.EnableSensitiveData = true);
-            }
         }
 
         builder.Services.AddSingleton<IAIServiceSelector>(new AIServiceSelector());
@@ -458,11 +413,26 @@ public sealed class Program
         TestConfiguration.Initialize(configRoot);
     }
 
-    private sealed class AIServiceSelector : IAIServiceSelector
+    private sealed class AIServiceSelector : IAIServiceSelector, IChatClientSelector
     {
         public bool TrySelectAIService<T>(
             Kernel kernel, KernelFunction function, KernelArguments arguments,
             [NotNullWhen(true)] out T? service, out PromptExecutionSettings? serviceSettings) where T : class, IAIService
+        {
+            return TrySelect(kernel, out service, out serviceSettings);
+        }
+
+        public bool TrySelectChatClient<T>(
+            Kernel kernel, KernelFunction function, KernelArguments arguments,
+            [NotNullWhen(true)] out T? service, out PromptExecutionSettings? serviceSettings) where T : class, IChatClient
+        {
+            return TrySelect(kernel, out service, out serviceSettings);
+        }
+
+        private static bool TrySelect<T>(
+            Kernel kernel,
+            [NotNullWhen(true)] out T? service,
+            out PromptExecutionSettings? serviceSettings) where T : class
         {
             var targetServiceKey = kernel.Data.TryGetValue("TargetService", out object? value) ? value : null;
             if (targetServiceKey is not null)
@@ -478,12 +448,10 @@ public sealed class Program
                             Temperature = 0,
                             FunctionChoiceBehavior = FunctionChoiceBehavior.Auto()
                         },
-                        GoogleAIGeminiServiceKey => new GeminiPromptExecutionSettings()
+                        GoogleAIGeminiServiceKey => new PromptExecutionSettings()
                         {
-                            Temperature = 0,
-                            // Not show casing the AutoInvokeKernelFunctions behavior for Gemini due the following issue:
-                            // https://github.com/microsoft/semantic-kernel/issues/6282
-                            // ToolCallBehavior = GeminiToolCallBehavior.AutoInvokeKernelFunctions
+                            // Keep automatic function calling disabled as in the original example: https://github.com/microsoft/semantic-kernel/issues/6282
+                            ExtensionData = new Dictionary<string, object> { ["temperature"] = 0 }
                         },
                         HuggingFaceServiceKey => new HuggingFacePromptExecutionSettings()
                         {
@@ -493,16 +461,6 @@ public sealed class Program
                         {
                             Temperature = 0,
                             ToolCallBehavior = MistralAIToolCallBehavior.AutoInvokeKernelFunctions
-                        },
-                        AzureAIInferenceServiceKey => new AzureAIInferencePromptExecutionSettings()
-                        {
-                            Temperature = 0,
-
-                            // Function/Tool calling enabled models in Azure AI Inference are listed in the below page as "Tool calling: Yes/No"
-                            // https://learn.microsoft.com/en-us/azure/ai-foundry/model-inference/concepts/models, 
-                            // Ensure your model support tool calling before enabling the setting below.
-
-                            // FunctionChoiceBehavior = FunctionChoiceBehavior.Auto()
                         },
                         _ => null,
                     };

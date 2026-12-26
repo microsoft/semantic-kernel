@@ -636,6 +636,38 @@ async def test_parse_function_call_arguments_done_filters_block_unallowed(OpenAI
     assert "not part of the provided" in str(result_event.function_result.result)
 
 
+async def test_parse_function_call_arguments_done_no_settings_fails_closed(OpenAIWebsocket, kernel):
+    """When no settings/function choice behavior is present, the call must not be invoked (fail closed)."""
+    event = ResponseFunctionCallArgumentsDoneEvent(
+        call_id="call_id",
+        arguments='{"x": "result"}',
+        event_id="event_id",
+        output_index=0,
+        item_id="item_id",
+        name="plugin_name-function_name",
+        response_id="response_id",
+        type="response.function_call_arguments.done",
+    )
+    # No current settings -> function_behavior would be None -> allowlist cannot be enforced.
+    OpenAIWebsocket._current_settings = None
+    OpenAIWebsocket._call_id_to_function_map["call_id"] = "plugin_name-function_name"
+    func = kernel_function(name="function_name", description="function_description")(lambda x: x)
+    kernel.add_function(plugin_name="plugin_name", function_name="function_name", function=func)
+    OpenAIWebsocket._kernel = kernel
+
+    with (
+        patch.object(Kernel, "invoke_function_call") as mock_invoke,
+        patch.object(OpenAIWebsocket, "_send") as mock_send,
+    ):
+        events_received = [evt async for evt in OpenAIWebsocket._parse_function_call_arguments_done(event)]
+
+    # The function is never invoked, but a safe result is still sent back to the service.
+    mock_invoke.assert_not_awaited()
+    assert mock_send.await_count == 2
+    assert isinstance(events_received[-1], RealtimeFunctionResultEvent)
+    assert "not invoked" in str(events_received[-1].function_result.result)
+
+
 async def test_send_audio(OpenAIWebsocket):
     audio_event = RealtimeAudioEvent(
         audio=AudioContent(data=b"audio data", mime_type="audio/wav"),
@@ -956,7 +988,8 @@ async def test_create_session_initializes_peer_connection(mock_post, mocked_open
             "C3:96:0F:4C:2F:92:53:8D:37:AB:4E:B7:E1:A4:CF:DE:2E:88:45:8E:EC:0D:67:CA:36:7F:CA:AC:CF:77:70:69:71:8F:1D:86:"
             "58:71:A4:3D:2E:01:61:E9:55:87:61:F9\r\n"
             "a=fingerprint:sha-512 "
-            "59:C9:62:0B:A9:6A:A2:51:1B:D4:FD:64:AA:EB:F0:4B:F0:3B:A9:63:1E:CF:...\r\n"
+            "E4:EC:FF:8B:18:A1:E0:F0:EF:71:25:27:21:10:B3:7C:5D:CF:51:21:6C:69:1D:18:2C:CF:25:1E:B0:72:74:2F:"
+            "B7:2B:29:29:10:B5:D4:C3:0F:D3:85:F3:E0:C9:8A:75:E8:55:39:98:1E:15:D3:B0:42:91:8F:59:71:6A:F8:2D\r\n"
             "a=setup:active\r\n"
             "m=application 9 DTLS/SCTP 5000\r\n"
             "c=IN IP4 0.0.0.0\r\n"
