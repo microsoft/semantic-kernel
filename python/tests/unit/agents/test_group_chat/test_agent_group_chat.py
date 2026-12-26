@@ -12,6 +12,7 @@ from semantic_kernel.agents.strategies.selection.selection_strategy import Selec
 from semantic_kernel.agents.strategies.selection.sequential_selection_strategy import SequentialSelectionStrategy
 from semantic_kernel.agents.strategies.termination.default_termination_strategy import DefaultTerminationStrategy
 from semantic_kernel.agents.strategies.termination.termination_strategy import TerminationStrategy
+from semantic_kernel.contents.history_reducer.chat_history_truncation_reducer import ChatHistoryTruncationReducer
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.exceptions.agent_exceptions import AgentChatException
 
@@ -55,6 +56,24 @@ def test_agent_group_chat_initialization_defaults():
     assert group_chat.agent_ids == set()
     assert isinstance(group_chat.termination_strategy, DefaultTerminationStrategy)
     assert isinstance(group_chat.selection_strategy, SequentialSelectionStrategy)
+
+
+async def test_reduce_history_retains_system_message_and_latest_turn():
+    history = ChatHistoryTruncationReducer(target_count=3)
+    history.add_system_message("Keep the answer brief.")
+    history.add_user_message("First question")
+    history.add_assistant_message("First answer")
+    history.add_user_message("Second question")
+    history.add_assistant_message("Second answer")
+    chat = AgentGroupChat(chat_history=history)
+
+    assert await chat.reduce_history()
+    assert [message.content for message in chat.history] == [
+        "Keep the answer brief.",
+        "Second question",
+        "Second answer",
+    ]
+    assert not await chat.reduce_history()
 
 
 def test_add_agent(agents):

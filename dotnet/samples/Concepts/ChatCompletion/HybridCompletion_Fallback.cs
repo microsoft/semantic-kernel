@@ -154,7 +154,7 @@ internal sealed class FallbackChatClient : IChatClient
     /// <param name="chatClients">The chat clients to fallback to.</param>
     public FallbackChatClient(IList<IChatClient> chatClients)
     {
-        this._chatClients = chatClients?.Any() == true ? chatClients : throw new ArgumentException("At least one chat client must be provided.", nameof(chatClients));
+        this._chatClients = chatClients is { Count: > 0 } ? chatClients : throw new ArgumentException("At least one chat client must be provided.", nameof(chatClients));
     }
 
     /// <summary>
