@@ -1346,6 +1346,113 @@ public sealed class OpenAIChatCompletionServiceTests : IDisposable
         Assert.Equal("string", itemsProperties.GetProperty("Output").GetProperty("type").GetString());
     }
 
+    [Fact]
+    public async Task GetChatMessageContentsMovesRepeatedTypeReferencesToTopLevelDefinitions()
+    {
+        // Arrange
+        var executionSettings = new OpenAIPromptExecutionSettings { ResponseFormat = typeof(ResponseWithRepeatedArrayItems) };
+
+        this._messageHandlerStub.ResponseToReturn = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(File.ReadAllText("TestData/chat_completion_test_response.json"))
+        };
+
+        var sut = new OpenAIChatCompletionService("model-id", "api-key", httpClient: this._httpClient);
+
+        // Act
+        await sut.GetChatMessageContentsAsync(this._chatHistoryForTest, executionSettings);
+
+        // Assert
+        var actualRequestContent = Encoding.UTF8.GetString(this._messageHandlerStub.RequestContent!);
+        Assert.NotNull(actualRequestContent);
+
+        var requestJsonElement = JsonElement.Parse(actualRequestContent);
+        var schema = requestJsonElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema");
+        var propertyAItems = schema.GetProperty("properties").GetProperty("PropertyA").GetProperty("items");
+        var propertyBItems = schema.GetProperty("properties").GetProperty("PropertyB").GetProperty("items");
+
+        Assert.Equal(propertyAItems.GetProperty("$ref").GetString(), propertyBItems.GetProperty("$ref").GetString());
+
+        Assert.True(propertyBItems.TryGetProperty("$ref", out var propertyBItemsReferenceElement));
+
+        string? propertyBItemsReference = propertyBItemsReferenceElement.GetString();
+        Assert.NotNull(propertyBItemsReference);
+        Assert.True(propertyBItemsReference.StartsWith("#/$defs/", StringComparison.Ordinal), propertyBItemsReference);
+        Assert.DoesNotContain("#/properties/", propertyBItemsReference);
+
+        string definitionName = propertyBItemsReference.Substring("#/$defs/".Length);
+        var definition = schema.GetProperty("$defs").GetProperty(definitionName);
+
+        Assert.Equal("object", definition.GetProperty("type").GetString());
+        Assert.Equal("string", definition.GetProperty("properties").GetProperty("Property1").GetProperty("type").GetString());
+        Assert.Equal("integer", definition.GetProperty("properties").GetProperty("Property2").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public void NormalizeGeneratedSchemaMovesNestedAndPercentEncodedTargets()
+    {
+        // Arrange
+        var schema = KernelJsonSchema.Parse("""
+            {
+                "type": "object",
+                "properties": {
+                    "a/b~ c": {
+                        "type": "object",
+                        "properties": {
+                            "inner": {"type": "integer"}
+                        }
+                    },
+                    "Parent": {"$ref": "#/properties/a~1b~0%20c"},
+                    "Child": {"$ref": "#/properties/a~1b~0%20c/properties/inner"},
+                    "Alias": {"$ref": "#/properties/a%7E1b%7E0%20c"}
+                },
+                "$defs": {
+                    "Existing": {"type": "string"}
+                }
+            }
+            """);
+
+        // Act
+        var normalized = JsonElement.Parse(OpenAIChatResponseFormatBuilder.NormalizeGeneratedSchema(schema));
+
+        // Assert
+        var properties = normalized.GetProperty("properties");
+        var definitions = normalized.GetProperty("$defs");
+        string parentReference = properties.GetProperty("Parent").GetProperty("$ref").GetString()!;
+        string childReference = properties.GetProperty("Child").GetProperty("$ref").GetString()!;
+
+        Assert.StartsWith("#/$defs/", parentReference);
+        Assert.StartsWith("#/$defs/", childReference);
+        Assert.Equal(parentReference, properties.GetProperty("Alias").GetProperty("$ref").GetString());
+        Assert.Equal(parentReference, properties.GetProperty("a/b~ c").GetProperty("$ref").GetString());
+
+        var parentDefinition = definitions.GetProperty(parentReference.Substring("#/$defs/".Length));
+        var childDefinition = definitions.GetProperty(childReference.Substring("#/$defs/".Length));
+        Assert.Equal("object", parentDefinition.GetProperty("type").GetString());
+        Assert.Equal(childReference, parentDefinition.GetProperty("properties").GetProperty("inner").GetProperty("$ref").GetString());
+        Assert.Equal("integer", childDefinition.GetProperty("type").GetString());
+        Assert.Equal("string", definitions.GetProperty("Existing").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public void NormalizeGeneratedSchemaReturnsOriginalSchemaWhenReferencesNeedNoMove()
+    {
+        var schema = KernelJsonSchema.Parse("""
+            {
+                "type": "object",
+                "properties": {
+                    "First": {"$ref": "#/$defs/Existing"},
+                    "Second": {"$ref": "#"}
+                },
+                "$defs": {
+                    "Existing": {"type": "string"}
+                }
+            }
+            """);
+
+        Assert.Same(schema.ToString(), OpenAIChatResponseFormatBuilder.NormalizeGeneratedSchema(schema));
+    }
+
     [Theory]
     [InlineData(typeof(TestStruct), "TestStruct")]
     [InlineData(typeof(TestStruct?), "TestStruct")]
@@ -2114,6 +2221,20 @@ public sealed class OpenAIChatCompletionServiceTests : IDisposable
         public string Explanation { get; set; }
 
         public string Output { get; set; }
+    }
+
+    private sealed class ResponseWithRepeatedArrayItems
+    {
+        public RepeatedArrayItem[] PropertyA { get; set; }
+
+        public RepeatedArrayItem[] PropertyB { get; set; }
+    }
+
+    private sealed class RepeatedArrayItem
+    {
+        public string Property1 { get; set; }
+
+        public int Property2 { get; set; }
     }
 
     private struct TestStruct
