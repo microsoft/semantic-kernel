@@ -146,9 +146,18 @@ class OpenApiRunner:
 
         for property_metadata in properties:
             argument_name = self.get_argument_name_for_payload(property_metadata.name, property_namespace)
-            if property_metadata.type == "object":
-                node = self.build_json_object(property_metadata.properties, arguments, argument_name)
-                result[property_metadata.name] = node
+            # Only properties with nested ones are flattened into separate arguments; a free-form object
+            # is a single argument like any other value.
+            if property_metadata.properties:
+                # An optional object without the plain "object" type is left out when it has no arguments.
+                if (
+                    property_metadata.type == "object"
+                    or property_metadata.is_required
+                    or self._has_argument(property_metadata.properties, arguments, argument_name)
+                ):
+                    result[property_metadata.name] = self.build_json_object(
+                        property_metadata.properties, arguments, argument_name
+                    )
                 continue
             property_value = arguments.get(argument_name)
             if property_value is not None:
@@ -159,6 +168,17 @@ class OpenApiRunner:
                     f"No argument is found for the '{property_metadata.name}' payload property."
                 )
         return result
+
+    def _has_argument(self, properties, arguments, property_namespace):
+        """Return whether any of the properties, or the ones nested in them, has an argument."""
+        for property_metadata in properties:
+            argument_name = self.get_argument_name_for_payload(property_metadata.name, property_namespace)
+            if property_metadata.properties:
+                if self._has_argument(property_metadata.properties, arguments, argument_name):
+                    return True
+            elif arguments.get(argument_name) is not None:
+                return True
+        return False
 
     def build_operation_payload(
         self, operation: RestApiOperation, arguments: KernelArguments
