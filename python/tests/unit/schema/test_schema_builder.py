@@ -6,7 +6,7 @@ from typing import Annotated, Any, ClassVar, Literal, Optional, Union
 from unittest.mock import Mock
 
 import pytest
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from semantic_kernel.connectors.utils.structured_output_schema import generate_structured_output_response_format_schema
 from semantic_kernel.kernel_pydantic import KernelBaseModel
@@ -668,3 +668,72 @@ def test_build_model_with_literal_fields():
         },
         "required": ["level"],
     }
+
+
+class ModelWithPrivateAttribute(KernelBaseModel):
+    value: int
+    _cache: dict[str, int] = PrivateAttr(default_factory=dict)
+
+
+class ModelInheritingPrivateAttribute(ModelWithPrivateAttribute):
+    extra: float
+    _token: str = PrivateAttr(default="")
+
+
+class ModelWithPrivateAttributeAndOptional(KernelBaseModel):
+    keep: str
+    drop: str | None = None
+    _state: int = PrivateAttr(default=0)
+
+
+def test_build_model_schema_excludes_private_attribute():
+    schema = KernelJsonSchemaBuilder.build(ModelWithPrivateAttribute)
+
+    assert schema == {"type": "object", "properties": {"value": {"type": "integer"}}, "required": ["value"]}
+
+
+def test_build_model_schema_excludes_inherited_private_attribute():
+    schema = KernelJsonSchemaBuilder.build(ModelInheritingPrivateAttribute)
+
+    assert schema == {
+        "type": "object",
+        "properties": {"value": {"type": "integer"}, "extra": {"type": "number"}},
+        "required": ["value", "extra"],
+    }
+
+
+def test_build_model_schema_private_attribute_with_optional_fields():
+    schema = KernelJsonSchemaBuilder.build(ModelWithPrivateAttributeAndOptional)
+
+    assert schema == {
+        "type": "object",
+        "properties": {"keep": {"type": "string"}, "drop": {"type": ["string", "null"]}},
+        "required": ["keep"],
+    }
+
+
+def test_build_model_schema_private_attribute_structured_output():
+    schema = KernelJsonSchemaBuilder.build(ModelWithPrivateAttribute, structured_output=True)
+
+    assert schema == {
+        "type": "object",
+        "properties": {"value": {"type": "integer"}},
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+
+
+def test_build_model_schema_private_attribute_via_instance():
+    instance = ModelWithPrivateAttribute(value=1)
+
+    schema = KernelJsonSchemaBuilder.build(instance)
+
+    assert schema == {"type": "object", "properties": {"value": {"type": "integer"}}, "required": ["value"]}
+
+
+def test_build_model_schema_private_attribute_allows_serialized_payload():
+    schema = KernelJsonSchemaBuilder.build(ModelWithPrivateAttribute)
+
+    serialized = ModelWithPrivateAttribute(value=1).model_dump()
+    for field in schema.get("required", []):
+        assert field in serialized
