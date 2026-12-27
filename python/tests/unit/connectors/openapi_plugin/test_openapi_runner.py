@@ -1,10 +1,13 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+import json
 from collections import OrderedDict
 from unittest.mock import AsyncMock, MagicMock, Mock
 
+import httpx
 import pytest
 
+from semantic_kernel.connectors.openapi_plugin import OpenAPIFunctionExecutionParameters
 from semantic_kernel.connectors.openapi_plugin.models.rest_api_operation import RestApiOperation
 from semantic_kernel.connectors.openapi_plugin.models.rest_api_parameter import RestApiParameter
 from semantic_kernel.connectors.openapi_plugin.models.rest_api_parameter_location import (
@@ -14,6 +17,7 @@ from semantic_kernel.connectors.openapi_plugin.models.rest_api_payload import Re
 from semantic_kernel.connectors.openapi_plugin.openapi_manager import OpenApiRunner
 from semantic_kernel.connectors.openapi_plugin.server_url_validator import ServerUrlValidationOptions
 from semantic_kernel.exceptions import FunctionExecutionException
+from semantic_kernel.functions import KernelArguments, KernelPlugin
 
 
 def test_build_full_url():
@@ -177,11 +181,13 @@ def test_build_json_object_recursive_missing_required_argument():
     nested_property1.name = "nested_property1"
     nested_property1.type = "string"
     nested_property1.is_required = True
+    nested_property1.properties = []
 
     nested_property2 = MagicMock()
     nested_property2.name = "nested_property2"
     nested_property2.type = "integer"
     nested_property2.is_required = False
+    nested_property2.properties = []
 
     nested_properties = [nested_property1, nested_property2]
 
@@ -195,6 +201,7 @@ def test_build_json_object_recursive_missing_required_argument():
     property2.name = "property2"
     property2.type = "string"
     property2.is_required = False
+    property2.properties = []
 
     properties = [property1, property2]
 
@@ -207,6 +214,109 @@ def test_build_json_object_recursive_missing_required_argument():
         FunctionExecutionException, match="No argument is found for the 'nested_property1' payload property."
     ):
         runner.build_json_object(properties, arguments)
+
+
+def _create_customer_plugin(properties, sent, enable_payload_namespacing=False):
+    spec = {
+        "openapi": "3.0.0",
+        "info": {"title": "Customers", "version": "1.0"},
+        "servers": [{"url": "https://api.example.com"}],
+        "paths": {
+            "/customers": {
+                "post": {
+                    "operationId": "createCustomer",
+                    "requestBody": {
+                        "content": {"application/json": {"schema": {"type": "object", "properties": properties}}}
+                    },
+                    "responses": {"200": {"description": "OK"}},
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, text="created")
+
+    return KernelPlugin.from_openapi(
+        plugin_name="customers",
+        openapi_parsed_spec=spec,
+        execution_settings=OpenAPIFunctionExecutionParameters(
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            enable_payload_namespacing=enable_payload_namespacing,
+            # Skips the DNS lookup of the server, the mock transport never connects to it.
+            allow_private_network_access=True,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object"},
+        {"type": "object", "additionalProperties": {"type": "string"}},
+        {"type": "object", "properties": {}},
+    ],
+)
+async def test_free_form_object_argument_is_sent(kernel, schema):
+    sent = []
+    plugin = _create_customer_plugin({"email": {"type": "string"}, "metadata": schema}, sent)
+
+    arguments = KernelArguments(email="a@example.com", metadata={"order_id": "6735"})
+    await kernel.invoke(plugin["createCustomer"], arguments)
+
+    assert sent == [{"email": "a@example.com", "metadata": {"order_id": "6735"}}]
+
+
+async def test_free_form_object_is_omitted_without_argument(kernel):
+    sent = []
+    plugin = _create_customer_plugin({"email": {"type": "string"}, "metadata": {"type": "object"}}, sent)
+
+    await kernel.invoke(plugin["createCustomer"], KernelArguments(email="a@example.com"))
+
+    assert sent == [{"email": "a@example.com"}]
+
+
+@pytest.mark.parametrize(
+    ("enable_payload_namespacing", "arguments"),
+    [
+        (False, {"city": "Pune", "labels": {"kind": "home"}}),
+        (True, {"address_city": "Pune", "address_labels": {"kind": "home"}}),
+    ],
+)
+# A schema with properties can leave out the type, and OpenAPI 3.1 allows a list of types.
+@pytest.mark.parametrize("object_type", [{"type": "object"}, {}, {"type": ["object", "null"]}])
+async def test_nested_object_arguments_are_sent(kernel, object_type, enable_payload_namespacing, arguments):
+    sent = []
+    address = {**object_type, "properties": {"city": {"type": "string"}, "labels": {"type": "object"}}}
+    plugin = _create_customer_plugin({"address": address}, sent, enable_payload_namespacing)
+
+    await kernel.invoke(plugin["createCustomer"], KernelArguments(**arguments))
+
+    assert sent == [{"address": {"city": "Pune", "labels": {"kind": "home"}}}]
+
+
+@pytest.mark.parametrize("enable_payload_namespacing", [False, True])
+@pytest.mark.parametrize(
+    "properties",
+    [
+        {"city": {"type": "string"}},
+        {"geo": {"type": "object", "properties": {"lat": {"type": "number"}}}},
+    ],
+)
+@pytest.mark.parametrize("object_type", [{}, {"type": ["object", "null"]}])
+async def test_nested_object_without_plain_type_is_omitted_without_arguments(
+    kernel, object_type, properties, enable_payload_namespacing
+):
+    sent = []
+    address = {**object_type, "properties": properties}
+    plugin = _create_customer_plugin(
+        {"email": {"type": "string"}, "address": address}, sent, enable_payload_namespacing
+    )
+
+    await kernel.invoke(plugin["createCustomer"], KernelArguments(email="a@example.com"))
+
+    assert sent == [{"email": "a@example.com"}]
 
 
 def test_build_operation_payload_no_request_body():
