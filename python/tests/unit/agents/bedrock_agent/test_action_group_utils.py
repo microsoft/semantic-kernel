@@ -1,5 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
+from enum import Enum
+from typing import Annotated
+
 import pytest
 
 from semantic_kernel.agents.bedrock.action_group_utils import (
@@ -12,6 +15,7 @@ from semantic_kernel.agents.bedrock.action_group_utils import (
 )
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceBehavior
 from semantic_kernel.contents.function_result_content import FunctionResultContent
+from semantic_kernel.functions.kernel_function_decorator import kernel_function
 from semantic_kernel.functions.kernel_function_metadata import KernelFunctionMetadata
 from semantic_kernel.functions.kernel_parameter_metadata import KernelParameterMetadata
 from semantic_kernel.kernel import Kernel
@@ -75,6 +79,91 @@ def test_kernel_function_parameter_type_to_bedrock_function_parameter_type_inval
         f"Allowed types are {BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}.",
     ):
         kernel_function_parameter_type_to_bedrock_function_parameter_type(schema_data)
+
+
+@pytest.mark.parametrize(
+    "schema_type, expected_type",
+    [
+        (["string", "null"], "string"),
+        (["null", "string"], "string"),
+        (["integer", "null"], "integer"),
+        (["number", "null"], "number"),
+        (["boolean", "null"], "boolean"),
+        (["array", "null"], "array"),
+        (["string"], "string"),
+    ],
+)
+def test_kernel_function_parameter_type_to_bedrock_nullable_single_type_list(schema_type, expected_type):
+    result = kernel_function_parameter_type_to_bedrock_function_parameter_type({"type": schema_type})
+    assert result == expected_type
+
+
+@pytest.mark.parametrize(
+    "schema_type",
+    [
+        ["integer", "string"],
+        ["integer", "string", "null"],
+        ["object", "null"],
+        ["null"],
+        [],
+        [["string"], "null"],
+        "null",
+    ],
+)
+def test_kernel_function_parameter_type_to_bedrock_rejects_unsupported_unions_and_types(schema_type):
+    with pytest.raises(ValueError, match="is not allowed in bedrock function parameter type"):
+        kernel_function_parameter_type_to_bedrock_function_parameter_type({"type": schema_type})
+
+
+def test_kernel_function_to_bedrock_function_schema_with_nullable_single_type_enum():
+    class NullableChoice(Enum):
+        AUTO = None
+        FAST = "fast"
+        SLOW = "slow"
+
+    @kernel_function
+    def choose(value: Annotated[NullableChoice, "Available choices"]) -> str:
+        return value.name
+
+    kernel = Kernel()
+    kernel.add_function(plugin_name="choices", function=choose)
+
+    function_choice_configuration = FunctionChoiceBehavior.Auto().get_config(kernel)
+    result = kernel_function_to_bedrock_function_schema(function_choice_configuration)
+
+    assert result == {
+        "functions": [
+            {
+                "name": "choices-choose",
+                "parameters": {
+                    "value": {
+                        "description": "Available choices",
+                        "type": "string",
+                        "required": True,
+                    }
+                },
+                "requireConfirmation": "DISABLED",
+            }
+        ]
+    }
+
+
+def test_kernel_function_to_bedrock_function_schema_rejects_mixed_enum_union():
+    class MixedChoice(Enum):
+        AUTO = None
+        FAST = "fast"
+        COUNT = 2
+
+    @kernel_function
+    def choose(value: Annotated[MixedChoice, "Available choices"]) -> str:
+        return value.name
+
+    kernel = Kernel()
+    kernel.add_function(plugin_name="choices", function=choose)
+
+    function_choice_configuration = FunctionChoiceBehavior.Auto().get_config(kernel)
+    with pytest.raises(ValueError, match="only support a single non-null type"):
+        kernel_function_to_bedrock_function_schema(function_choice_configuration)
 
 
 def test_parse_return_control_payload():

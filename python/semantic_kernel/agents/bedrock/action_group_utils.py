@@ -79,13 +79,29 @@ def kernel_function_parameter_type_to_bedrock_function_parameter_type(schema_dat
             "Type is required to convert the kernel function parameter type to bedrock function parameter type."
         )
 
-    if type_ not in BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES:
+    resolved_type: Any = type_
+    if isinstance(type_, list):
+        if not all(isinstance(item, str) for item in type_):
+            raise ValueError(
+                f"Type {type_} is not allowed in bedrock function parameter type. "
+                f"Allowed types are {BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}."
+            )
+        non_null_types = [item for item in dict.fromkeys(type_) if item != "null"]
+        if len(non_null_types) != 1:
+            raise ValueError(
+                f"Type {type_} is not allowed in bedrock function parameter type. "
+                "Bedrock action group parameters only support a single non-null type from "
+                f"{BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}."
+            )
+        resolved_type = non_null_types[0]
+
+    if not isinstance(resolved_type, str) or resolved_type not in BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES:
         raise ValueError(
             f"Type {type_} is not allowed in bedrock function parameter type. "
             f"Allowed types are {BEDROCK_FUNCTION_ALLOWED_PARAMETER_TYPES}."
         )
 
-    return type_
+    return resolved_type
 
 
 def parse_return_control_payload(return_control_payload: dict[str, Any]) -> list[FunctionCallContent]:
