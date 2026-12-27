@@ -89,12 +89,19 @@ class KernelJsonSchemaBuilder:
             model = type(model)
         model_module_globals = vars(sys.modules[model.__module__])
         hints = get_type_hints(model, globalns=model_module_globals, localns={})
+        private_attributes = getattr(model, "__private_attributes__", None) or {}
 
         for field_name, field_type in hints.items():
             if field_type is ClassVar or get_origin(field_type) is ClassVar:
                 # ClassVar annotations are class-level constants: pydantic
                 # excludes them from model fields and serialized instances,
                 # so they must not become (required) schema properties.
+                continue
+            if field_name in private_attributes:
+                # Pydantic private attributes are internal state, not model
+                # fields: they are absent from model_fields, serialized
+                # instances and pydantic's own JSON schema, so they must not
+                # be exposed as (required) schema properties either.
                 continue
             field_description = None
             if hasattr(model, "model_fields") and field_name in model.model_fields:
