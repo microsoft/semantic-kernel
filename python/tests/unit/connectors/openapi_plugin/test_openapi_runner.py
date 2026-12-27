@@ -14,6 +14,7 @@ from semantic_kernel.connectors.openapi_plugin.models.rest_api_parameter_locatio
     RestApiParameterLocation,
 )
 from semantic_kernel.connectors.openapi_plugin.models.rest_api_payload import RestApiPayload
+from semantic_kernel.connectors.openapi_plugin.models.rest_api_payload_property import RestApiPayloadProperty
 from semantic_kernel.connectors.openapi_plugin.openapi_manager import OpenApiRunner
 from semantic_kernel.connectors.openapi_plugin.server_url_validator import ServerUrlValidationOptions
 from semantic_kernel.exceptions import FunctionExecutionException
@@ -317,6 +318,19 @@ async def test_nested_object_without_plain_type_is_omitted_without_arguments(
     await kernel.invoke(plugin["createCustomer"], KernelArguments(email="a@example.com"))
 
     assert sent == [{"email": "a@example.com"}]
+
+
+@pytest.mark.parametrize("object_type", [None, ["object", "null"]])
+def test_build_json_object_checks_required_nested_property_only_with_arguments(object_type):
+    city = RestApiPayloadProperty(name="city", type="string", properties=[], is_required=True)
+    street = RestApiPayloadProperty(name="street", type="string", properties=[])
+    address = RestApiPayloadProperty(name="address", type=object_type, properties=[city, street])
+    runner = OpenApiRunner({})
+
+    assert runner.build_json_object([address], {}) == {}
+    assert runner.build_json_object([address], {"city": "Pune"}) == {"address": {"city": "Pune"}}
+    with pytest.raises(FunctionExecutionException, match="No argument is found for the 'city' payload property."):
+        runner.build_json_object([address], {"street": "MG Road"})
 
 
 def test_build_operation_payload_no_request_body():

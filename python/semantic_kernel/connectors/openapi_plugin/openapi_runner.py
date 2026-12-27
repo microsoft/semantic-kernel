@@ -149,14 +149,15 @@ class OpenApiRunner:
             # Only properties with nested ones are flattened into separate arguments; a free-form object
             # is a single argument like any other value.
             if property_metadata.properties:
-                node = self.build_json_object(property_metadata.properties, arguments, argument_name)
                 # An optional object without the plain "object" type is left out when it has no arguments.
                 if (
                     property_metadata.type == "object"
                     or property_metadata.is_required
                     or self._has_argument(property_metadata.properties, arguments, argument_name)
                 ):
-                    result[property_metadata.name] = node
+                    result[property_metadata.name] = self.build_json_object(
+                        property_metadata.properties, arguments, argument_name
+                    )
                 continue
             property_value = arguments.get(argument_name)
             if property_value is not None:
