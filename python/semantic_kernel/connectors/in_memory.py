@@ -800,6 +800,8 @@ class InMemoryCollection(
         lambda_node = tree.body
         lambda_param_names = {arg.arg for arg in lambda_node.args.args}
         lambda_param_order = [arg.arg for arg in lambda_node.args.args]
+        # Call targets for allowed direct functions. ast.walk visits a Call before its func node.
+        direct_call_targets: set[ast.Name] = set()
         # Walk the AST to validate all nodes against the allowlist
         for node_count, node in enumerate(ast.walk(tree), start=1):
             if node_count > self.max_filter_ast_node_count:
@@ -820,8 +822,8 @@ class InMemoryCollection(
                     "This attribute could be used to escape the filter sandbox."
                 )
 
-            # For Name nodes, only allow the lambda parameter
-            if isinstance(node, ast.Name) and node.id not in lambda_param_names:
+            # For Name nodes, only allow the lambda parameter and allowed direct function call targets
+            if isinstance(node, ast.Name) and node.id not in lambda_param_names and node not in direct_call_targets:
                 raise VectorStoreOperationException(
                     f"Use of name '{node.id}' is not allowed in filter expressions. "
                     f"Only the lambda parameter(s) ({', '.join(lambda_param_names)}) can be used."
@@ -845,6 +847,8 @@ class InMemoryCollection(
                         f"Function '{func_name}' is not allowed in filter expressions. "
                         f"Allowed functions: {', '.join(sorted(self.allowed_filter_functions))}"
                     )
+                if isinstance(node.func, ast.Name) and func_name in self.direct_filter_functions:
+                    direct_call_targets.add(node.func)
 
             if (
                 isinstance(node, (ast.List, ast.Tuple, ast.Set))
