@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import faiss
+import numpy as np
 from pytest import fixture, mark, raises
 
 from semantic_kernel.connectors.faiss import FaissCollection, FaissStore
@@ -216,3 +217,124 @@ async def test_ensure_collection_exists_and_search(faiss_collection, dist):
         assert res.record == record1 if idx == 0 else record2
         idx += 1
     await faiss_collection.ensure_collection_deleted()
+
+
+def _ranked_records(count: int) -> list[dict]:
+    """Each record is further from [1, 0, 0, 0, 0] than the one before and only the last one has content "match"."""
+    return [
+        {
+            "id": f"id{i}",
+            "content": "match" if i == count - 1 else "other",
+            "vector": [1.0 - i / count, 0.0, 0.0, 0.0, 0.0],
+        }
+        for i in range(count)
+    ]
+
+
+async def _search_ids(collection, **kwargs) -> list[str]:
+    results = await collection.search(vector=[1.0, 0.0, 0.0, 0.0, 0.0], vector_property_name="vector", **kwargs)
+    return [result.record["id"] async for result in results.results]
+
+
+@mark.parametrize(
+    "index",
+    [faiss.IndexFlatIP(5), faiss.IndexFlatL2(5), faiss.IndexHNSWFlat(5, 4, faiss.METRIC_INNER_PRODUCT)],
+    ids=["flat-ip", "flat-l2", "hnsw"],
+)
+async def test_search_filter_finds_match_behind_closer_records(faiss_collection, index):
+    index = faiss.clone_index(index)
+    await faiss_collection.ensure_collection_exists(index=index)
+    await faiss_collection.upsert(_ranked_records(6))
+
+    assert await _search_ids(faiss_collection, top=3, filter=lambda x: x.content == "match") == ["id5"]
+    assert await _search_ids(faiss_collection, top=2, filter=lambda x: x.content == "other") == ["id0", "id1"]
+    assert await _search_ids(faiss_collection, top=2, filter=lambda x: x.content == "missing") == []
+
+
+@mark.parametrize(
+    "index",
+    [faiss.IndexFlatIP(5), faiss.IndexFlatL2(5), faiss.IndexHNSWFlat(5, 16)],
+    ids=["flat-ip", "flat-l2", "hnsw"],
+)
+async def test_search_common_filter_checks_few_records(faiss_collection, index):
+    await faiss_collection.ensure_collection_exists(index=faiss.clone_index(index))
+    await faiss_collection.upsert(_ranked_records(1000))
+    checked = []
+
+    def every_third(record) -> bool:
+        checked.append(record.id)
+        return int(record.id[2:]) % 3 == 2
+
+    assert await _search_ids(faiss_collection, top=3, skip=1, filter=every_third) == ["id5", "id8", "id11"]
+    assert len(checked) < 100
+    text_filters = ["lambda x: x.content == 'other'", "lambda x: x.id != 'id1'"]
+    assert await _search_ids(faiss_collection, top=3, filter=text_filters) == ["id0", "id2", "id3"]
+
+
+@mark.parametrize("first", [500, 995, 1000], ids=["common-but-far", "rare", "no-match"])
+@mark.parametrize("index", ["Flat", "HNSW16", "IVF2,Flat", "L2norm,Flat"])
+async def test_search_filter_without_close_matches(faiss_collection, index, first):
+    index = faiss.index_factory(5, index, faiss.METRIC_L2)
+    index.train(np.eye(5, dtype=np.float32))
+    await faiss_collection.ensure_collection_exists(index=index)
+    records = _ranked_records(1000)
+    for i, record in enumerate(records):
+        record["vector"][1] = i / 1000
+    await faiss_collection.upsert(records)
+
+    expected = [f"id{i}" for i in range(first, 1000)][:3]
+    assert await _search_ids(faiss_collection, top=3, filter=lambda x: int(x.id[2:]) >= first) == expected
+
+
+async def test_search_filter_index_without_selector():
+    """IndexFlat1D is a flat index, but it doesn't accept search parameters."""
+    definition = VectorStoreCollectionDefinition(
+        fields=[VectorStoreField("key", name="id"), VectorStoreField("vector", name="vector", dimensions=1)]
+    )
+    collection = FaissCollection(record_type=dict, definition=definition, collection_name="test")
+    await collection.ensure_collection_exists(index=faiss.IndexFlat1D())
+    await collection.upsert([{"id": f"id{i}", "vector": [float(i)]} for i in range(6)])
+
+    results = await collection.search(vector=[1.0], top=2, filter=lambda x: x.id not in ("id0", "id1"))
+    assert [result.record["id"] async for result in results.results] == ["id2", "id3"]
+
+
+@mark.parametrize("skip", [0, 1, 5])
+async def test_search_total_count(faiss_collection, skip):
+    await faiss_collection.ensure_collection_exists()
+    await faiss_collection.upsert(_ranked_records(6))
+    search = {"vector": [1.0, 0.0, 0.0, 0.0, 0.0], "top": 2, "skip": skip, "include_total_count": True}
+
+    assert (await faiss_collection.search(**search)).total_count == 6
+    assert (await faiss_collection.search(**search, filter=lambda x: x.content == "other")).total_count == 5
+
+
+async def test_search_skip(faiss_collection):
+    await faiss_collection.ensure_collection_exists()
+    await faiss_collection.upsert(_ranked_records(6))
+
+    assert await _search_ids(faiss_collection, top=2) == ["id0", "id1"]
+    assert await _search_ids(faiss_collection, top=2, skip=2) == ["id2", "id3"]
+    assert await _search_ids(faiss_collection, top=2, skip=5) == ["id5"]
+    assert await _search_ids(faiss_collection, top=2, skip=6) == []
+    assert await _search_ids(faiss_collection, top=2, skip=3, filter=lambda x: x.content == "other") == ["id3", "id4"]
+
+
+async def test_search_ignores_missing_results(faiss_collection):
+    """An IVF index searches only the nearest cluster, so it returns -1 when that has fewer vectors than top."""
+    index = faiss.IndexIVFFlat(faiss.IndexFlatIP(5), 5, 2, faiss.METRIC_INNER_PRODUCT)
+    near, far = [1.0, 0.0, 0.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0, 0.0]
+    index.train(np.array([near, far], dtype=np.float32))
+    await faiss_collection.ensure_collection_exists(index=index)
+    await faiss_collection.upsert([
+        {"id": "near", "content": "near", "vector": near},
+        {"id": "far", "content": "far", "vector": far},
+    ])
+
+    assert await _search_ids(faiss_collection, top=2) == ["near"]
+
+
+async def test_search_empty_collection(faiss_collection):
+    await faiss_collection.ensure_collection_exists()
+
+    assert await _search_ids(faiss_collection, top=2) == []
