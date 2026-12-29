@@ -272,12 +272,41 @@ async def test_search_common_filter_checks_few_records(faiss_collection, index):
 
 
 @mark.parametrize("first", [500, 995, 1000], ids=["common-but-far", "rare", "no-match"])
-async def test_search_filter_without_close_matches(faiss_collection, first):
-    await faiss_collection.ensure_collection_exists()
-    await faiss_collection.upsert(_ranked_records(1000))
+@mark.parametrize("index", ["Flat", "HNSW16", "IVF2,Flat", "L2norm,Flat"])
+async def test_search_filter_without_close_matches(faiss_collection, index, first):
+    index = faiss.index_factory(5, index, faiss.METRIC_L2)
+    index.train(np.eye(5, dtype=np.float32))
+    await faiss_collection.ensure_collection_exists(index=index)
+    records = _ranked_records(1000)
+    for i, record in enumerate(records):
+        record["vector"][1] = i / 1000
+    await faiss_collection.upsert(records)
 
     expected = [f"id{i}" for i in range(first, 1000)][:3]
     assert await _search_ids(faiss_collection, top=3, filter=lambda x: int(x.id[2:]) >= first) == expected
+
+
+async def test_search_filter_index_without_selector():
+    """IndexFlat1D is a flat index, but it doesn't accept search parameters."""
+    definition = VectorStoreCollectionDefinition(
+        fields=[VectorStoreField("key", name="id"), VectorStoreField("vector", name="vector", dimensions=1)]
+    )
+    collection = FaissCollection(record_type=dict, definition=definition, collection_name="test")
+    await collection.ensure_collection_exists(index=faiss.IndexFlat1D())
+    await collection.upsert([{"id": f"id{i}", "vector": [float(i)]} for i in range(6)])
+
+    results = await collection.search(vector=[1.0], top=2, filter=lambda x: x.id not in ("id0", "id1"))
+    assert [result.record["id"] async for result in results.results] == ["id2", "id3"]
+
+
+@mark.parametrize("skip", [0, 1, 5])
+async def test_search_total_count(faiss_collection, skip):
+    await faiss_collection.ensure_collection_exists()
+    await faiss_collection.upsert(_ranked_records(6))
+    search = {"vector": [1.0, 0.0, 0.0, 0.0, 0.0], "top": 2, "skip": skip, "include_total_count": True}
+
+    assert (await faiss_collection.search(**search)).total_count == 6
+    assert (await faiss_collection.search(**search, filter=lambda x: x.content == "other")).total_count == 5
 
 
 async def test_search_skip(faiss_collection):
