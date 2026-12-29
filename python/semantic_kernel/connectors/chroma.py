@@ -262,7 +262,7 @@ class ChromaCollection(
                 upsert_obj["metadatas"].append(record["metadata"])
         if not upsert_obj["metadatas"]:
             upsert_obj.pop("metadatas")
-        self._get_collection().add(**upsert_obj)
+        self._get_collection().upsert(**upsert_obj)
         return upsert_obj["ids"]
 
     @override
