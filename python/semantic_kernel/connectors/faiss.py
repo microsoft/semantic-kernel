@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft. All rights reserved.
 import logging
 import sys
-from collections.abc import MutableMapping, Sequence
+from collections.abc import Callable, MutableMapping, Sequence
 from typing import Any, Final, Generic
 
 import faiss
@@ -9,7 +9,13 @@ import numpy as np
 from pydantic import Field
 
 from semantic_kernel.connectors.ai.embedding_generator_base import EmbeddingGeneratorBase
-from semantic_kernel.connectors.in_memory import IN_MEMORY_SCORE_KEY, InMemoryCollection, InMemoryStore, TKey
+from semantic_kernel.connectors.in_memory import (
+    IN_MEMORY_SCORE_KEY,
+    AttributeDict,
+    InMemoryCollection,
+    InMemoryStore,
+    TKey,
+)
 from semantic_kernel.data.vector import (
     DistanceFunction,
     IndexKind,
@@ -30,6 +36,9 @@ else:
     from typing_extensions import override  # pragma: no cover
 
 logger = logging.getLogger(__name__)
+
+# The number of records we try a filter on to estimate how many records pass it.
+FILTER_SAMPLE_SIZE: Final[int] = 256
 
 DISTANCE_FUNCTION_MAP: Final[dict[DistanceFunction, type[faiss.Index]]] = {
     DistanceFunction.EUCLIDEAN_SQUARED_DISTANCE: faiss.IndexFlatL2,
@@ -224,31 +233,98 @@ class FaissCollection(InMemoryCollection[TKey, TModel], Generic[TKey, TModel]):
             raise VectorStoreModelException(
                 f"Vector field '{options.vector_property_name}' not found in the data model definition."
             )
-        return_list = []
+        index = self.indexes[field.name]
+        # the vectors in the index are in the same order as these keys
+        keys = list(self.indexes_key_map[field.name])
+        window = options.skip + options.top
         # first we create the vector to search with
         np_vector = np.array(vector, dtype=np.float32).reshape(1, -1)
-        # then do the actual vector search
-        distances, indexes = self.indexes[field.name].search(
-            np_vector, min(options.top, self.indexes[field.name].ntotal)
-        )  # type: ignore[call-arg]
-        # since Faiss indexes do not contain the full records,
-        # we get the filtered records, this is a dict of the records that match the search filters
-        # and use that to get the actual records
-        filtered_records = self._get_filtered_records(options)
-        # we then iterate through the results, the order is the order of relevance
-        # (less or most distance, dependant on distance metric used)
-        for i, index in enumerate(indexes[0]):
-            key = list(self.indexes_key_map[field.name].keys())[index]
-            # if the key is not in the filtered records, we ignore it
-            if key not in filtered_records:
-                continue
-            filtered_records[key][IN_MEMORY_SCORE_KEY] = distances[0][i]
-            # so we return the list in the order of the search, with the record from the inner_storage.
-            return_list.append(filtered_records[key])
+        if options.filter:
+            return_list = self._filtered_search(index, np_vector, keys, window, options)
+        else:
+            return_list = self._closest_records(index, np_vector, keys, window, min(window, index.ntotal))
+        return_list = return_list[options.skip :]
         return KernelSearchResults(
             results=self._get_vector_search_results_from_results(return_list, options),
             total_count=len(return_list) if options and options.include_total_count else None,
         )
+
+    def _filtered_search(
+        self, index: faiss.Index, vector: np.ndarray, keys: list[TKey], window: int, options: VectorSearchOptions
+    ) -> list[AttributeDict]:
+        """Get the closest records that pass the filter.
+
+        If enough records pass, we go through the closest ones and run the filter only on those.
+        If not, we run the filter on all the records first and then search in the ones that passed.
+        """
+        filters = self._get_callable_filters(options)
+
+        def passes(key: TKey) -> bool:
+            return all(self._run_filter(filter, self.inner_storage[key]) for filter in filters)
+
+        depth = self._estimate_depth(keys, window, passes)
+        if depth:
+            closest = self._closest_records(index, vector, keys, window, depth, passes)
+            if len(closest) == window:
+                return closest
+            # The filter removed more of the close records than we expected, so we have to check all of them.
+
+        filtered_records = self._get_filtered_records(options)
+        if not isinstance(index, faiss.IndexFlat):
+            # Other indexes need their own search parameters, so there we rank all the vectors.
+            return self._closest_records(index, vector, keys, window, index.ntotal, filtered_records.__contains__)
+        # We give a flat index one bit per vector that says if it passed the filter, so it only scores those.
+        allowed = np.fromiter((key in filtered_records for key in keys), dtype=bool, count=len(keys))
+        selector = faiss.IDSelectorBitmap(np.packbits(allowed, bitorder="little"))  # type: ignore[call-arg, arg-type]
+        params = faiss.SearchParameters(sel=selector)  # type: ignore[call-arg]
+        return self._closest_records(index, vector, keys, window, min(window, int(allowed.sum())), params=params)
+
+    def _estimate_depth(self, keys: list[TKey], window: int, passes: Callable[[TKey], bool]) -> int:
+        """Estimate how many of the closest records we need to check, or 0 if checking all of them is better.
+
+        This only decides which way is faster. A wrong estimate doesn't change the results.
+        """
+        sample_size = min(FILTER_SAMPLE_SIZE, len(keys) // 50)
+        if not sample_size:
+            return 0
+        sample = keys[:: len(keys) // sample_size]
+        passed = sum(passes(key) for key in sample)
+        if not passed:
+            return 0
+        # we take twice the expected number, because the closest records can pass less often than the sample
+        depth = 2 * window * len(sample) // passed
+        return depth if depth <= len(keys) // 8 else 0
+
+    def _closest_records(
+        self,
+        index: faiss.Index,
+        vector: np.ndarray,
+        keys: list[TKey],
+        window: int,
+        k: int,
+        passes: Callable[[TKey], bool] | None = None,
+        params: faiss.SearchParameters | None = None,
+    ) -> list[AttributeDict]:
+        """Search the k closest vectors and return the first records that pass, up to the window."""
+        records: list[AttributeDict] = []
+        if k <= 0:
+            return records
+        distances, positions = index.search(vector, k, params=params)  # type: ignore[call-arg]
+        # we then iterate through the results, the order is the order of relevance
+        # (less or most distance, dependant on distance metric used)
+        for distance, position in zip(distances[0], positions[0]):
+            # Faiss returns -1 when it finds fewer vectors than we asked for, so we ignore those
+            if position < 0:
+                continue
+            key = keys[position]
+            if passes and not passes(key):
+                continue
+            record = self.inner_storage[key]
+            record[IN_MEMORY_SCORE_KEY] = distance
+            records.append(record)
+            if len(records) == window:
+                break
+        return records
 
 
 class FaissStore(InMemoryStore):

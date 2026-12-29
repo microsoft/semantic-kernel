@@ -762,18 +762,24 @@ class InMemoryCollection(
     def _get_filtered_records(self, options: VectorSearchOptions) -> dict[TKey, AttributeDict]:
         if not options.filter:
             return self.inner_storage
-        try:
-            callable_filters = [
-                self._parse_and_validate_filter(filter) if isinstance(filter, str) else filter
-                for filter in ([options.filter] if not isinstance(options.filter, list) else options.filter)
-            ]
-        except Exception as e:
-            raise VectorStoreOperationException(f"Error evaluating filter: {e}") from e
+        callable_filters = self._get_callable_filters(options)
         filtered_records: dict[TKey, AttributeDict] = {}
         for key, record in self.inner_storage.items():
             if all(self._run_filter(filter, record) for filter in callable_filters):
                 filtered_records[key] = record
         return filtered_records
+
+    def _get_callable_filters(self, options: VectorSearchOptions) -> list[Callable]:
+        """Get the filters from the options as a list of callables."""
+        if not options.filter:
+            return []
+        try:
+            return [
+                self._parse_and_validate_filter(filter) if isinstance(filter, str) else filter
+                for filter in ([options.filter] if not isinstance(options.filter, list) else options.filter)
+            ]
+        except Exception as e:
+            raise VectorStoreOperationException(f"Error evaluating filter: {e}") from e
 
     def _parse_and_validate_filter(self, filter_str: str) -> Callable:
         """Parse and validate a string filter as a lambda expression, then return the callable.
