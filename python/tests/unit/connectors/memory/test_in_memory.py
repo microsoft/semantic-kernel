@@ -447,6 +447,29 @@ async def test_valid_lambda_filter_with_get_method(collection):
     assert "1" in results
 
 
+@mark.parametrize(
+    "filter_str",
+    [
+        "lambda x: len(x.content) > 3",
+        "lambda x: int(x.id) == 1",
+        "lambda x: sum(x.vector) == 15",
+    ],
+)
+async def test_valid_lambda_filter_with_direct_function_call(collection, filter_str):
+    await collection.upsert([
+        {"id": "1", "content": "long content", "vector": [1, 2, 3, 4, 5]},
+        {"id": "2", "content": "a", "vector": [1, 1, 1, 1, 1]},
+    ])
+    results = await collection.search(vector=[1, 2, 3, 4, 5], filter=filter_str)
+    assert [res.record["id"] async for res in results.results] == ["1"]
+
+
+@mark.parametrize("filter_str", ["lambda x: len", "lambda x: len(len) > 0"])
+def test_direct_function_name_outside_call_target_remains_blocked(collection, filter_str):
+    with raises(VectorStoreOperationException, match="Use of name 'len' is not allowed"):
+        collection._parse_and_validate_filter(filter_str)
+
+
 async def test_valid_lambda_filter_with_bounded_sequence_repeat(collection):
     record = {"id": "1", "vector": [1, 2, 3, 4, 5]}
     await collection.upsert(record)
