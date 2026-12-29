@@ -18,7 +18,11 @@ from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.contents.utils.author_role import AuthorRole
 from semantic_kernel.contents.utils.finish_reason import FinishReason
 from semantic_kernel.exceptions.service_exceptions import ServiceInitializationError, ServiceInvalidResponseError
-from tests.unit.connectors.ai.bedrock.conftest import MockBedrockClient, MockBedrockRuntimeClient
+from tests.unit.connectors.ai.bedrock.conftest import (
+    BlockingEventStream,
+    MockBedrockClient,
+    MockBedrockRuntimeClient,
+)
 
 # region init
 
@@ -369,3 +373,87 @@ async def test_bedrock_streaming_chat_completion_invalid_event(
 
 
 # endregion
+
+
+async def test_bedrock_streaming_chat_completion_does_not_block_the_event_loop(chat_history: ChatHistory) -> None:
+    """Reading the next event of a boto3 EventStream blocks, so it must not run on the event loop."""
+    import asyncio
+    import threading
+
+    read_started = threading.Event()
+    loop_ran_while_reading = threading.Event()
+    seen_while_reading: list[bool] = []
+
+    def event_stream():
+        yield {"messageStart": {"role": "assistant"}}
+        # Simulates waiting on the network for the next event. Only another task on the
+        # event loop can set the flag, which it can't do if this read blocks the loop.
+        read_started.set()
+        seen_while_reading.append(loop_ran_while_reading.wait(timeout=2))
+        yield {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi!"}}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+
+    async def other_task() -> None:
+        # Resumes on the event loop only once the read is waiting, so the flag can't be set
+        # before the read starts, and it can't be set at all if the read blocks the loop.
+        await asyncio.to_thread(read_started.wait, 5)
+        loop_ran_while_reading.set()
+
+    with patch.object(MockBedrockRuntimeClient, "converse_stream", return_value={"stream": event_stream()}):
+        bedrock_chat_completion = BedrockChatCompletion(
+            model_id="anthropic.claude",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> str:
+            text = ""
+            async for messages in bedrock_chat_completion.get_streaming_chat_message_contents(
+                chat_history=chat_history, settings=BedrockChatPromptExecutionSettings()
+            ):
+                text += str(messages[0])
+            return text
+
+        text, _ = await asyncio.gather(consume(), other_task())
+
+    assert text == "Hi!"
+    assert seen_while_reading == [True]
+
+
+async def test_bedrock_streaming_chat_completion_cancelled_during_read_closes_stream(chat_history: ChatHistory) -> None:
+    """Cancelling while the next event is being read stops the stream and closes it once."""
+    import asyncio
+
+    stream = BlockingEventStream(
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "Hi!"}}},
+    )
+    received: list = []
+    first_received = asyncio.Event()
+
+    with patch.object(MockBedrockRuntimeClient, "converse_stream", return_value={"stream": stream}):
+        bedrock_chat_completion = BedrockChatCompletion(
+            model_id="anthropic.claude",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> None:
+            async for messages in bedrock_chat_completion.get_streaming_chat_message_contents(
+                chat_history=chat_history, settings=BedrockChatPromptExecutionSettings()
+            ):
+                received.append(messages)
+                first_received.set()
+
+        task = asyncio.create_task(consume())
+        try:
+            await asyncio.wait_for(first_received.wait(), timeout=5)
+            assert await asyncio.to_thread(stream.second_read_started.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        finally:
+            stream.release.set()
+
+    assert len(received) == 1
+    assert stream.close_calls == 1

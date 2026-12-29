@@ -16,7 +16,11 @@ from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_model
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.exceptions.service_exceptions import ServiceInitializationError
-from tests.unit.connectors.ai.bedrock.conftest import MockBedrockClient, MockBedrockRuntimeClient
+from tests.unit.connectors.ai.bedrock.conftest import (
+    BlockingEventStream,
+    MockBedrockClient,
+    MockBedrockRuntimeClient,
+)
 
 # region init
 
@@ -322,3 +326,91 @@ async def test_bedrock_streaming_text_completion_with_application_inference_prof
 
 
 # endregion
+
+
+async def test_bedrock_streaming_text_completion_does_not_block_the_event_loop() -> None:
+    """Reading the next event of a boto3 EventStream blocks, so it must not run on the event loop."""
+    import asyncio
+    import threading
+
+    read_started = threading.Event()
+    loop_ran_while_reading = threading.Event()
+    seen_while_reading: list[bool] = []
+
+    def chunk(text: str) -> dict:
+        return {"chunk": {"bytes": json.dumps({"outputText": text}).encode()}}
+
+    def event_stream():
+        yield chunk("Hi")
+        # Simulates waiting on the network for the next event. Only another task on the
+        # event loop can set the flag, which it can't do if this read blocks the loop.
+        read_started.set()
+        seen_while_reading.append(loop_ran_while_reading.wait(timeout=2))
+        yield chunk("!")
+
+    async def other_task() -> None:
+        # Resumes on the event loop only once the read is waiting, so the flag can't be set
+        # before the read starts, and it can't be set at all if the read blocks the loop.
+        await asyncio.to_thread(read_started.wait, 5)
+        loop_ran_while_reading.set()
+
+    with patch.object(
+        MockBedrockRuntimeClient, "invoke_model_with_response_stream", return_value={"body": event_stream()}
+    ):
+        bedrock_text_completion = BedrockTextCompletion(
+            model_id="amazon.titan",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> str:
+            text = ""
+            async for responses in bedrock_text_completion.get_streaming_text_contents(
+                "Hello!", settings=BedrockTextPromptExecutionSettings()
+            ):
+                text += responses[0].text
+            return text
+
+        text, _ = await asyncio.gather(consume(), other_task())
+
+    assert text == "Hi!"
+    assert seen_while_reading == [True]
+
+
+async def test_bedrock_streaming_text_completion_cancelled_during_read_closes_stream() -> None:
+    """Cancelling while the next event is being read stops the stream and closes it once."""
+    import asyncio
+
+    def chunk(text: str) -> dict:
+        return {"chunk": {"bytes": json.dumps({"outputText": text}).encode()}}
+
+    stream = BlockingEventStream(chunk("Hi"), chunk("!"))
+    received: list[str] = []
+    first_received = asyncio.Event()
+
+    with patch.object(MockBedrockRuntimeClient, "invoke_model_with_response_stream", return_value={"body": stream}):
+        bedrock_text_completion = BedrockTextCompletion(
+            model_id="amazon.titan",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> None:
+            async for responses in bedrock_text_completion.get_streaming_text_contents(
+                "Hello!", settings=BedrockTextPromptExecutionSettings()
+            ):
+                received.append(responses[0].text)
+                first_received.set()
+
+        task = asyncio.create_task(consume())
+        try:
+            await asyncio.wait_for(first_received.wait(), timeout=5)
+            assert await asyncio.to_thread(stream.second_read_started.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        finally:
+            stream.release.set()
+
+    assert received == ["Hi"]
+    assert stream.close_calls == 1

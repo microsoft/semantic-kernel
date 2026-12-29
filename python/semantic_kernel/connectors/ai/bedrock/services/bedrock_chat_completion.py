@@ -134,7 +134,7 @@ class BedrockChatCompletion(BedrockBase, ChatCompletionClientBase):
 
         prepared_settings = self._prepare_settings_for_request(chat_history, settings)
         response_stream = await self._async_converse_streaming(**prepared_settings)
-        for event in response_stream.get("stream"):
+        async for event in self._iterate_stream(response_stream.get("stream")):
             if "messageStart" in event:
                 yield [self._parse_message_start_event(event)]
             elif "contentBlockStart" in event:

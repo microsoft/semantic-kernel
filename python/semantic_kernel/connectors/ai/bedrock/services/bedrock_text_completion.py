@@ -130,7 +130,7 @@ class BedrockTextCompletion(BedrockBase, TextCompletionClientBase):
             model_provider=self.bedrock_model_provider,
         )
         response_stream = await self._async_invoke_model_stream(request_body)
-        for event in response_stream.get("body"):
+        async for event in self._iterate_stream(response_stream.get("body")):
             chunk = event.get("chunk")
             yield [
                 parse_streaming_text_completion_response(

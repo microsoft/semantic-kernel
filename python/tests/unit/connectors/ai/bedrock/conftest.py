@@ -1,6 +1,8 @@
 # Copyright (c) Microsoft. All rights reserved.
 
 import json
+import threading
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -72,6 +74,34 @@ class MockBedrockClient(Mock):
                 "outputModalities": ["TEXT", "EMBEDDING"],
             }
         }
+
+
+class BlockingEventStream:
+    """A boto3 EventStream double whose second read blocks until the test releases it."""
+
+    def __init__(self, first_event: dict[str, Any], second_event: dict[str, Any]) -> None:
+        self.first_event = first_event
+        self.second_event = second_event
+        self.reads = 0
+        self.close_calls = 0
+        self.second_read_started = threading.Event()
+        self.release = threading.Event()
+
+    def __iter__(self) -> "BlockingEventStream":
+        return self
+
+    def __next__(self) -> dict[str, Any]:
+        self.reads += 1
+        if self.reads == 1:
+            return self.first_event
+        if self.reads == 2:
+            self.second_read_started.set()
+            self.release.wait(timeout=5)
+            return self.second_event
+        raise StopIteration
+
+    def close(self) -> None:
+        self.close_calls += 1
 
 
 class MockBedrockRuntimeClient(Mock):
