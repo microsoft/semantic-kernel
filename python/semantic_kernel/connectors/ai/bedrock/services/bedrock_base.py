@@ -60,8 +60,15 @@ class BedrockBase(KernelBaseModel, ABC):
         """Iterate a boto3 event stream without blocking the event loop.
 
         Reading the next event from a boto3 EventStream is a blocking network read,
-        so each read runs in the default executor.
+        so each read runs in the default executor. The stream is closed when iteration
+        ends, including when the consumer is cancelled while a read is pending, so the
+        underlying connection is released instead of being left open.
         """
-        iterator = iter(stream)
-        while (event := await run_in_executor(None, next, iterator, _STREAM_END)) is not _STREAM_END:
-            yield event
+        try:
+            iterator = iter(stream)
+            while (event := await run_in_executor(None, next, iterator, _STREAM_END)) is not _STREAM_END:
+                yield event
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close):
+                close()

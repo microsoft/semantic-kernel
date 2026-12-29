@@ -16,7 +16,11 @@ from semantic_kernel.connectors.ai.bedrock.services.model_provider.bedrock_model
 from semantic_kernel.contents.streaming_text_content import StreamingTextContent
 from semantic_kernel.contents.text_content import TextContent
 from semantic_kernel.exceptions.service_exceptions import ServiceInitializationError
-from tests.unit.connectors.ai.bedrock.conftest import MockBedrockClient, MockBedrockRuntimeClient
+from tests.unit.connectors.ai.bedrock.conftest import (
+    BlockingEventStream,
+    MockBedrockClient,
+    MockBedrockRuntimeClient,
+)
 
 # region init
 
@@ -371,3 +375,42 @@ async def test_bedrock_streaming_text_completion_does_not_block_the_event_loop()
 
     assert text == "Hi!"
     assert seen_while_reading == [True]
+
+
+async def test_bedrock_streaming_text_completion_cancelled_during_read_closes_stream() -> None:
+    """Cancelling while the next event is being read stops the stream and closes it once."""
+    import asyncio
+
+    def chunk(text: str) -> dict:
+        return {"chunk": {"bytes": json.dumps({"outputText": text}).encode()}}
+
+    stream = BlockingEventStream(chunk("Hi"), chunk("!"))
+    received: list[str] = []
+    first_received = asyncio.Event()
+
+    with patch.object(MockBedrockRuntimeClient, "invoke_model_with_response_stream", return_value={"body": stream}):
+        bedrock_text_completion = BedrockTextCompletion(
+            model_id="amazon.titan",
+            runtime_client=MockBedrockRuntimeClient(),
+            client=MockBedrockClient(),
+        )
+
+        async def consume() -> None:
+            async for responses in bedrock_text_completion.get_streaming_text_contents(
+                "Hello!", settings=BedrockTextPromptExecutionSettings()
+            ):
+                received.append(responses[0].text)
+                first_received.set()
+
+        task = asyncio.create_task(consume())
+        try:
+            await asyncio.wait_for(first_received.wait(), timeout=5)
+            assert await asyncio.to_thread(stream.second_read_started.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1)
+        finally:
+            stream.release.set()
+
+    assert received == ["Hi"]
+    assert stream.close_calls == 1
