@@ -39,7 +39,7 @@ internal static class ResponseThreadActions
 
         var creationOptions = ResponseCreationOptionsFactory.CreateOptions(agent, agentThread, options);
 
-        var inputItems = overrideHistory.Select(c => c.ToResponseItem()).ToList();
+        var inputItems = overrideHistory.SelectMany(c => c.ToResponseItems()).ToList();
         FunctionCallsProcessor functionProcessor = new();
         FunctionChoiceBehaviorOptions functionOptions = new() { AllowConcurrentInvocation = true, AllowParallelCalls = true, RetainArgumentTypes = true };
         for (int requestIndex = 0; ; requestIndex++)
@@ -133,7 +133,7 @@ internal static class ResponseThreadActions
             overrideHistory = [.. GetChatHistory(agentThread)];
         }
 
-        var inputItems = overrideHistory.Select(m => m.ToResponseItem()).ToList();
+        var inputItems = overrideHistory.SelectMany(m => m.ToResponseItems()).ToList();
         var creationOptions = ResponseCreationOptionsFactory.CreateOptions(agent, agentThread, options);
 
         FunctionCallsProcessor functionProcessor = new();

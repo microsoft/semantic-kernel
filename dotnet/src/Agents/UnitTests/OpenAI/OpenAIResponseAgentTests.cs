@@ -146,6 +146,42 @@ public sealed class OpenAIResponseAgentTests : BaseOpenAIResponseClientTest
     }
 
     /// <summary>
+    /// Verify that an agent can continue a thread whose history contains function calls and function results.
+    /// </summary>
+    [Fact]
+    public async Task VerifyInvokeWithFunctionCallHistoryAsync()
+    {
+        // Arrange
+        this.MessageHandlerStub.ResponsesToReturn.Add(
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(this.InvokeWithFunctionCallingResponses[0]) }
+        );
+        this.MessageHandlerStub.ResponsesToReturn.Add(
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(this.InvokeWithFunctionCallingResponses[1]) }
+        );
+        this.MessageHandlerStub.ResponsesToReturn.Add(
+            new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(InvokeResponse) }
+        );
+        var agent = new OpenAIResponseAgent(this.Client)
+        {
+            Name = "ResponseAgent",
+            Instructions = "Answer questions about the menu.",
+            StoreEnabled = false
+        };
+        agent.Kernel.Plugins.Add(KernelPluginFactory.CreateFromType<MenuPlugin>());
+        var thread = new ChatHistoryAgentThread();
+
+        var firstItems = await agent.InvokeAsync("What is the special soup and how much does it cost?", thread: thread).ToListAsync<AgentResponseItem<ChatMessageContent>>();
+        Assert.Equal(3, firstItems.Count);
+
+        // Act - the thread history now contains function calls and function results.
+        var secondItems = await agent.InvokeAsync("Thanks", thread: thread).ToListAsync<AgentResponseItem<ChatMessageContent>>();
+
+        // Assert
+        Assert.Single(secondItems);
+        Assert.Equal("The capital of France is Paris.\n\nLa capitale de la France est Paris.", secondItems[0].Message.Content);
+    }
+
+    /// <summary>
     /// Verify that InvalidOperationException is thrown when UseImmutableKernel is false and AIFunctions exist.
     /// </summary>
     [Fact]

@@ -64,4 +64,75 @@ public class ChatContentMessageExtensionsTests
         Assert.NotNull(fileContent);
         Assert.Equal("file-abc123", fileContent.InputFileId);
     }
+
+    [Fact]
+    public void VerifyToResponseItemsWithFunctionCallContent()
+    {
+        // Arrange
+        var content = new ChatMessageContent(
+            AuthorRole.Assistant,
+            items: [
+                new TextContent("Let me check the menu."),
+                new FunctionCallContent(
+                    functionName: "GetSpecials",
+                    pluginName: "MenuPlugin",
+                    id: "call_abc123",
+                    arguments: new KernelArguments { ["menuItem"] = "special soup" })
+            ]);
+
+        // Act
+        var responseItems = content.ToResponseItems();
+
+        // Assert
+        Assert.Equal(2, responseItems.Count);
+
+        var messageItem = Assert.IsType<MessageResponseItem>(responseItems[0], exactMatch: false);
+        Assert.Equal(MessageRole.Assistant, messageItem.Role);
+        var textPart = Assert.Single(messageItem.Content);
+        Assert.Equal(ResponseContentPartKind.InputText, textPart.Kind);
+        Assert.Equal("Let me check the menu.", textPart.Text);
+
+        var functionCallItem = Assert.IsType<FunctionCallResponseItem>(responseItems[1]);
+        Assert.Equal("call_abc123", functionCallItem.CallId);
+        Assert.Equal("MenuPlugin-GetSpecials", functionCallItem.FunctionName);
+        Assert.Equal("{\"menuItem\":\"special soup\"}", functionCallItem.FunctionArguments.ToString());
+    }
+
+    [Fact]
+    public void VerifyToResponseItemsWithFunctionCallContentOnly()
+    {
+        // Arrange
+        var content = new ChatMessageContent(
+            AuthorRole.Assistant,
+            items: [
+                new FunctionCallContent(functionName: "GetSpecials", pluginName: "MenuPlugin", id: "call_abc123")
+            ]);
+
+        // Act
+        var responseItems = content.ToResponseItems();
+
+        // Assert - no message item is created when the message has no text content
+        var functionCallItem = Assert.IsType<FunctionCallResponseItem>(Assert.Single(responseItems));
+        Assert.Equal("call_abc123", functionCallItem.CallId);
+        Assert.Equal("{}", functionCallItem.FunctionArguments.ToString());
+    }
+
+    [Fact]
+    public void VerifyToResponseItemsWithFunctionResultContent()
+    {
+        // Arrange
+        var content = new ChatMessageContent(
+            AuthorRole.Tool,
+            items: [
+                new FunctionResultContent(functionName: "GetSpecials", pluginName: "MenuPlugin", callId: "call_abc123", result: "Clam Chowder")
+            ]);
+
+        // Act
+        var responseItems = content.ToResponseItems();
+
+        // Assert
+        var functionResultItem = Assert.IsType<FunctionCallOutputResponseItem>(Assert.Single(responseItems));
+        Assert.Equal("call_abc123", functionResultItem.CallId);
+        Assert.Equal("Clam Chowder", functionResultItem.FunctionOutput);
+    }
 }
