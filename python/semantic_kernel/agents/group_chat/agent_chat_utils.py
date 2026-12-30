@@ -25,6 +25,7 @@ class KeyEncoder:
         Raises:
             AgentExecutionException: If the keys are empty
         """
+        keys = list(keys)
         if not keys:
             raise AgentExecutionException("Channel Keys must not be empty. Unable to generate channel hash.")
         joined_keys = ":".join(keys)
