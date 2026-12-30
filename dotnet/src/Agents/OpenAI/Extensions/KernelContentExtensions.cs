@@ -1,6 +1,8 @@
 ﻿// Copyright (c) Microsoft. All rights reserved.
 
 using System;
+using System.Text.Json;
+using Microsoft.SemanticKernel.Agents.OpenAI.Internal;
 using OpenAI.Responses;
 
 namespace Microsoft.SemanticKernel.Agents.OpenAI;
@@ -55,5 +57,28 @@ internal static class KernelContentExtensions
         return content.FileId is not null
             ? ResponseContentPart.CreateInputFilePart(content.FileId)
             : throw new NotSupportedException("FileReferenceContent cannot be converted to ResponseContentPart. Only FileReferenceContent with a file id is supported.");
+    }
+
+    internal static ResponseItem ToResponseItem(this FunctionCallContent content)
+    {
+        if (string.IsNullOrEmpty(content.Id))
+        {
+            throw new NotSupportedException("FunctionCallContent cannot be converted to ResponseItem. Only FunctionCallContent with a function call id is supported.");
+        }
+
+        string functionName = FunctionName.ToFullyQualifiedName(content.FunctionName, content.PluginName);
+        string functionArguments = content.Arguments is not null ? JsonSerializer.Serialize(content.Arguments) : "{}";
+
+        return ResponseItem.CreateFunctionCallItem(content.Id, functionName, BinaryData.FromString(functionArguments));
+    }
+
+    internal static ResponseItem ToResponseItem(this FunctionResultContent content)
+    {
+        if (string.IsNullOrEmpty(content.CallId))
+        {
+            throw new NotSupportedException("FunctionResultContent cannot be converted to ResponseItem. Only FunctionResultContent with a function call id is supported.");
+        }
+
+        return ResponseItem.CreateFunctionCallOutputItem(content.CallId, ResponseThreadActions.GetFunctionResultAsString(content.Result));
     }
 }
