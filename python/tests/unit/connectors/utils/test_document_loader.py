@@ -32,6 +32,7 @@ async def test_from_uri_success(http_client, user_agent, expected_user_agent):
 
     result = await DocumentLoader.from_uri(url, http_client, None, user_agent)
     assert result == response_text
+    assert not http_client.is_closed
     http_client.get.assert_awaited_once_with(url, headers={"User-Agent": expected_user_agent})
 
 
@@ -67,7 +68,9 @@ async def test_from_uri_with_auth_callback(http_client):
 
     result = await DocumentLoader.from_uri(url, http_client, auth_callback)
     assert result == response_text
-    http_client.get.assert_awaited_once_with(url, headers={"User-Agent": HTTP_USER_AGENT})
+    http_client.get.assert_awaited_once_with(
+        url, headers={"User-Agent": HTTP_USER_AGENT, "Authorization": "Bearer token"}
+    )
 
 
 async def test_from_uri_request_error(http_client):
