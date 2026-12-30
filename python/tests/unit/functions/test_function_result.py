@@ -145,3 +145,19 @@ def test_function_result_get_inner_content_no_inner_content():
         value="test_value",
     )
     assert result.get_inner_content() is None
+
+
+def test_function_result_get_inner_content_empty_list():
+    result = FunctionResult(
+        function=KernelFunctionMetadata(name="test_function", is_prompt=False, is_asynchronous=False),
+        value=[],
+    )
+    assert result.get_inner_content() is None
+
+
+def test_function_result_get_inner_content_index_out_of_range():
+    result = FunctionResult(
+        function=KernelFunctionMetadata(name="test_function", is_prompt=False, is_asynchronous=False),
+        value=["test_value"],
+    )
+    assert result.get_inner_content(index=1) is None
