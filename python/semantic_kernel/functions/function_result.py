@@ -65,8 +65,10 @@ class FunctionResult(KernelBaseModel):
         Args:
             index (int): The index of the inner content if the inner content is a list, default 0.
         """
-        if isinstance(self.value, list) and isinstance(self.value[index], KernelContent):
-            return self.value[index].inner_content
+        if isinstance(self.value, list):
+            if -len(self.value) <= index < len(self.value) and isinstance(self.value[index], KernelContent):
+                return self.value[index].inner_content
+            return None
         if isinstance(self.value, KernelContent):
             return self.value.inner_content
         return None
