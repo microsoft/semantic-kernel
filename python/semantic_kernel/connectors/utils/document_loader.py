@@ -33,17 +33,18 @@ class DocumentLoader:
 
         headers = {"User-Agent": user_agent}
         try:
-            async with http_client as client:
-                if auth_callback:
-                    callback = auth_callback(client, url)
-                    if isawaitable(callback):
-                        await callback
+            if auth_callback:
+                callback = auth_callback(http_client, url)
+                if isawaitable(callback):
+                    callback = await callback
+                if callback:
+                    headers.update(callback)
 
-                logger.info(f"Importing document from {url}")
+            logger.info(f"Importing document from {url}")
 
-                response = await client.get(url, headers=headers)
-                response.raise_for_status()
-                return response.text
+            response = await http_client.get(url, headers=headers)
+            response.raise_for_status()
+            return response.text
         except HTTPStatusError as ex:
             logger.error(f"Failed to get document: {ex}")
             raise ServiceInvalidRequestError("Failed to get document.") from ex
