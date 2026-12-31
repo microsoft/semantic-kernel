@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from functools import reduce
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from opentelemetry.trace import Span, StatusCode, get_tracer, use_span
+from opentelemetry.trace import Span, SpanKind, StatusCode, get_tracer, use_span
 
 from semantic_kernel.connectors.ai.completion_usage import CompletionUsage
 from semantic_kernel.contents.chat_history import ChatHistory
@@ -331,7 +331,7 @@ def _get_completion_span(
     Note that `start_span` doesn't make the span the current span.
     Use `use_span` to make it the current span as a context manager.
     """
-    span = tracer.start_span(f"{operation_name} {model_name}")
+    span = tracer.start_span(f"{operation_name} {model_name}", kind=SpanKind.CLIENT)
 
     # Set attributes on the span
     span.set_attributes({

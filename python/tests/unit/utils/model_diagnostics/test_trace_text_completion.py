@@ -4,7 +4,7 @@ import json
 from unittest.mock import ANY, patch
 
 import pytest
-from opentelemetry.trace import StatusCode
+from opentelemetry.trace import SpanKind, StatusCode
 
 from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
 from semantic_kernel.connectors.ai.text_completion_client_base import TextCompletionClientBase
@@ -92,6 +92,10 @@ async def test_trace_text_completion(
         assert results == mock_response
 
         # Before the call to the model
+        # The model is called over the network, so the span kind must be CLIENT
+        mock_tracer.start_span.assert_called_once_with(
+            f"{TEXT_COMPLETION_OPERATION} {text_completion.ai_model_id}", kind=SpanKind.CLIENT
+        )
         mock_span.set_attributes.assert_called_with({
             gen_ai_attributes.OPERATION: TEXT_COMPLETION_OPERATION,
             gen_ai_attributes.SYSTEM: MockTextCompletion.MODEL_PROVIDER_NAME,

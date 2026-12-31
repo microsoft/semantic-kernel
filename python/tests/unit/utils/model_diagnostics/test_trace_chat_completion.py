@@ -4,7 +4,7 @@ import json
 from unittest.mock import call, patch
 
 import pytest
-from opentelemetry.trace import StatusCode
+from opentelemetry.trace import SpanKind, StatusCode
 
 from semantic_kernel.connectors.ai.chat_completion_client_base import ChatCompletionClientBase
 from semantic_kernel.connectors.ai.prompt_execution_settings import PromptExecutionSettings
@@ -108,6 +108,10 @@ async def test_trace_chat_completion(
         assert results == mock_response
 
         # Before the call to the model
+        # The model is called over the network, so the span kind must be CLIENT
+        mock_tracer.start_span.assert_called_once_with(
+            f"{CHAT_COMPLETION_OPERATION} {chat_completion.ai_model_id}", kind=SpanKind.CLIENT
+        )
         mock_span.set_attributes.assert_called_with({
             gen_ai_attributes.OPERATION: CHAT_COMPLETION_OPERATION,
             gen_ai_attributes.SYSTEM: MockChatCompletion.MODEL_PROVIDER_NAME,
