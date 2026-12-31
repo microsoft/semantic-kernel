@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 import torch
+from opentelemetry.trace import SpanKind
 from transformers import AutoTokenizer, TextIteratorStreamer
 
 from semantic_kernel.connectors.ai.hugging_face.services.hf_text_completion import (
@@ -177,6 +178,49 @@ async def test_text_completion_streaming(model_name, task, input_str):
 
         assert len(result) == 1
         assert result[0][0].inner_content == "mocked_text"
+
+
+@pytest.mark.parametrize("streaming", [False, True], ids=["non-streaming", "streaming"])
+async def test_text_completion_span_kind_is_internal(streaming):
+    """The model runs in this process, so the completion span must not be a CLIENT span."""
+    model_name = "patrickvonplaten/t5-tiny-random"
+    mock_pipeline = Mock(return_value={"generated_text": "test"})
+    mock_streamer = MagicMock(spec=TextIteratorStreamer)
+    mock_streamer.__iter__.return_value = iter(["mocked_text"])
+
+    with (
+        patch(
+            "semantic_kernel.connectors.ai.hugging_face.services.hf_text_completion._create_seq2seq_generator",
+            return_value=mock_pipeline,
+        ),
+        patch(
+            "semantic_kernel.connectors.ai.hugging_face.services.hf_text_completion.Thread",
+            side_effect=Mock(spec=Thread),
+        ),
+        patch(
+            "semantic_kernel.connectors.ai.hugging_face.services.hf_text_completion.AutoTokenizer",
+            side_effect=Mock(spec=AutoTokenizer),
+        ),
+        patch(
+            "semantic_kernel.connectors.ai.hugging_face.services.hf_text_completion.TextIteratorStreamer",
+            return_value=mock_streamer,
+        ),
+        patch(
+            "semantic_kernel.utils.telemetry.model_diagnostics.decorators.are_model_diagnostics_enabled",
+            return_value=True,
+        ),
+        patch("semantic_kernel.utils.telemetry.model_diagnostics.decorators.tracer") as mock_tracer,
+    ):
+        service = HuggingFaceTextCompletion(service_id=model_name, ai_model_id=model_name, task="text2text-generation")
+        exec_settings = PromptExecutionSettings(service_id=model_name, extension_data={"max_new_tokens": 25})
+
+        if streaming:
+            async for _ in service.get_streaming_text_contents("test prompt", exec_settings):
+                pass
+        else:
+            await service.get_text_contents("test prompt", exec_settings)
+
+        mock_tracer.start_span.assert_called_once_with(f"text_completions {model_name}", kind=SpanKind.INTERNAL)
 
 
 @pytest.mark.parametrize(

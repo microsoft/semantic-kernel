@@ -206,7 +206,7 @@ def trace_streaming_chat_completion(model_provider: str) -> Callable:
 
 
 @experimental
-def trace_text_completion(model_provider: str) -> Callable:
+def trace_text_completion(model_provider: str, *, span_kind: SpanKind = SpanKind.CLIENT) -> Callable:
     """Decorator to trace text completion activities.
 
     Args:
@@ -216,6 +216,9 @@ def trace_text_completion(model_provider: str) -> Callable:
             Sometimes the model provider is unknown at runtime, in which case it can be
             set to the most specific known provider. For example, while using local models
             hosted by Ollama, the model provider could be set to "ollama".
+        span_kind (SpanKind): The kind of the completion span. Defaults to CLIENT, which fits
+            connectors that call a model over the network. Use INTERNAL for connectors that
+            run the model in the same process.
     """
 
     def inner_trace_text_completion(completion_func: Callable) -> Callable:
@@ -236,6 +239,7 @@ def trace_text_completion(model_provider: str) -> Callable:
                     model_provider,
                     completion_service.service_url(),
                     settings,
+                    span_kind,
                 ),
                 end_on_exit=True,
             ) as current_span:
@@ -257,7 +261,7 @@ def trace_text_completion(model_provider: str) -> Callable:
 
 
 @experimental
-def trace_streaming_text_completion(model_provider: str) -> Callable:
+def trace_streaming_text_completion(model_provider: str, *, span_kind: SpanKind = SpanKind.CLIENT) -> Callable:
     """Decorator to trace streaming text completion activities.
 
     Args:
@@ -267,6 +271,9 @@ def trace_streaming_text_completion(model_provider: str) -> Callable:
             Sometimes the model provider is unknown at runtime, in which case it can be
             set to the most specific known provider. For example, while using local models
             hosted by Ollama, the model provider could be set to "ollama".
+        span_kind (SpanKind): The kind of the completion span. Defaults to CLIENT, which fits
+            connectors that call a model over the network. Use INTERNAL for connectors that
+            run the model in the same process.
     """
 
     def inner_trace_streaming_text_completion(completion_func: Callable) -> Callable:
@@ -291,6 +298,7 @@ def trace_streaming_text_completion(model_provider: str) -> Callable:
                     model_provider,
                     completion_service.service_url(),
                     settings,
+                    span_kind,
                 ),
                 end_on_exit=True,
             ) as current_span:
@@ -325,13 +333,14 @@ def _get_completion_span(
     model_provider: str,
     service_url: str | None,
     execution_settings: "PromptExecutionSettings | None",
+    span_kind: SpanKind = SpanKind.CLIENT,
 ) -> Span:
     """Start a text or chat completion span for a given model.
 
     Note that `start_span` doesn't make the span the current span.
     Use `use_span` to make it the current span as a context manager.
     """
-    span = tracer.start_span(f"{operation_name} {model_name}", kind=SpanKind.CLIENT)
+    span = tracer.start_span(f"{operation_name} {model_name}", kind=span_kind)
 
     # Set attributes on the span
     span.set_attributes({

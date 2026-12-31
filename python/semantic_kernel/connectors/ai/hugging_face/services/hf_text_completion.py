@@ -12,6 +12,7 @@ else:
     from typing_extensions import override  # pragma: no cover
 
 import torch
+from opentelemetry.trace import SpanKind
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, Pipeline, TextIteratorStreamer, pipeline
 
 from semantic_kernel.connectors.ai.hugging_face.hf_prompt_execution_settings import HuggingFacePromptExecutionSettings
@@ -208,7 +209,8 @@ class HuggingFaceTextCompletion(TextCompletionClientBase):
         return HuggingFacePromptExecutionSettings
 
     @override
-    @trace_text_completion(MODEL_PROVIDER_NAME)
+    # The model runs in this process, so the span is INTERNAL rather than CLIENT
+    @trace_text_completion(MODEL_PROVIDER_NAME, span_kind=SpanKind.INTERNAL)
     async def _inner_get_text_contents(
         self,
         prompt: str,
@@ -228,7 +230,8 @@ class HuggingFaceTextCompletion(TextCompletionClientBase):
         return [self._create_text_content(results, results)]
 
     @override
-    @trace_streaming_text_completion(MODEL_PROVIDER_NAME)
+    # The model runs in this process, so the span is INTERNAL rather than CLIENT
+    @trace_streaming_text_completion(MODEL_PROVIDER_NAME, span_kind=SpanKind.INTERNAL)
     async def _inner_get_streaming_text_contents(
         self,
         prompt: str,
