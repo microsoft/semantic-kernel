@@ -230,3 +230,38 @@ def test_from_string_invalid():
         match="The specified type `invalid` is not supported. Allowed types are: `auto`, `none`, `required`.",
     ):
         FunctionChoiceBehavior.from_string("invalid")
+
+
+@pytest.fixture
+def kernel_with_function():
+    from semantic_kernel import Kernel
+    from semantic_kernel.functions import kernel_function
+
+    class _Plugin:
+        @kernel_function(name="greet")
+        def greet(self) -> str:
+            return "hi"
+
+    k = Kernel()
+    k.add_plugin(_Plugin(), plugin_name="test")
+    return k
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        FunctionChoiceBehavior.Auto,
+        FunctionChoiceBehavior.NoneInvoke,
+        FunctionChoiceBehavior.Required,
+    ],
+)
+def test_get_config_respects_enable_kernel_functions_false(kernel_with_function, factory):
+    behavior = factory(enable_kernel_functions=False)
+    config = behavior.get_config(kernel_with_function)
+    assert config.available_functions == []
+
+
+def test_get_config_returns_kernel_functions_when_enabled(kernel_with_function):
+    behavior = FunctionChoiceBehavior.Auto(enable_kernel_functions=True)
+    config = behavior.get_config(kernel_with_function)
+    assert len(config.available_functions) > 0

@@ -104,6 +104,12 @@ class FunctionChoiceBehavior(KernelBaseModel):
 
     def get_config(self, kernel: "Kernel") -> "FunctionCallChoiceConfiguration":
         """Get the function call choice configuration based on the type."""
+        if not self.enable_kernel_functions:
+            from semantic_kernel.connectors.ai.function_call_choice_configuration import (
+                FunctionCallChoiceConfiguration,
+            )
+
+            return FunctionCallChoiceConfiguration(available_functions=[])
         return self._check_and_get_config(kernel, self.filters)
 
     @classmethod
