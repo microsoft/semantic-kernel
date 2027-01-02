@@ -152,7 +152,7 @@ public class AutoFunctionInvocationContext : Microsoft.Extensions.AI.FunctionInv
     /// <summary>
     /// Gets the <see cref="Microsoft.SemanticKernel.ChatCompletion.ChatHistory"/> associated with automatic function invocation.
     /// </summary>
-    public ChatHistory ChatHistory => this._chatHistory ??= new ChatMessageHistory(this.Messages);
+    public ChatHistory ChatHistory => this._chatHistory ??= new ChatMessageHistory(this.Messages, this.Options, (this.Options as KernelChatOptions)?.Kernel);
 
     /// <summary>
     /// Gets the <see cref="KernelFunction"/> with which this filter is associated.
@@ -211,10 +211,15 @@ public class AutoFunctionInvocationContext : Microsoft.Extensions.AI.FunctionInv
     private class ChatMessageHistory : ChatHistory, IEnumerable<ChatMessageContent>
     {
         private readonly List<ChatMessage> _messages;
+        private readonly ChatOptions? _chatOptions;
+        private readonly Kernel? _kernel;
 
-        internal ChatMessageHistory(IEnumerable<ChatMessage> messages) : base(messages.ToChatHistory())
+        internal ChatMessageHistory(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions, Kernel? kernel)
+            : base(messages.ToChatHistory(chatOptions, kernel))
         {
             this._messages = new List<ChatMessage>(messages);
+            this._chatOptions = chatOptions;
+            this._kernel = kernel;
         }
 
         public override void Add(ChatMessageContent item)
@@ -258,7 +263,7 @@ public class AutoFunctionInvocationContext : Microsoft.Extensions.AI.FunctionInv
 
         public override ChatMessageContent this[int index]
         {
-            get => this._messages[index].ToChatMessageContent();
+            get => this._messages[index].ToChatMessageContent(chatOptions: this._chatOptions, kernel: this._kernel);
             set
             {
                 this._messages[index] = value.ToChatMessage();
@@ -276,7 +281,7 @@ public class AutoFunctionInvocationContext : Microsoft.Extensions.AI.FunctionInv
         {
             for (int i = 0; i < this._messages.Count; i++)
             {
-                array[arrayIndex + i] = this._messages[i].ToChatMessageContent();
+                array[arrayIndex + i] = this._messages[i].ToChatMessageContent(chatOptions: this._chatOptions, kernel: this._kernel);
             }
         }
 
@@ -297,7 +302,7 @@ public class AutoFunctionInvocationContext : Microsoft.Extensions.AI.FunctionInv
         {
             foreach (var message in this._messages)
             {
-                yield return message.ToChatMessageContent(); // Convert and yield each item
+                yield return message.ToChatMessageContent(chatOptions: this._chatOptions, kernel: this._kernel); // Convert and yield each item
             }
         }
 

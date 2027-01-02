@@ -74,7 +74,7 @@ internal sealed class KernelFunctionInvokingChatClient : FunctionInvokingChatCli
 
         object? result = null;
 
-        kernelChatOptions.ChatMessageContent = context.Messages.Last().ToChatMessageContent();
+        kernelChatOptions.ChatMessageContent = context.Messages.Last().ToChatMessageContent(chatOptions: kernelChatOptions, kernel: kernelChatOptions.Kernel);
 
         var autoContext = new AutoFunctionInvocationContext(kernelChatOptions, context.Function)
         {

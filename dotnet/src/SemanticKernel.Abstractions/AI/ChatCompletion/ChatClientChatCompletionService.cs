@@ -58,9 +58,11 @@ internal sealed class ChatClientChatCompletionService : IChatCompletionService
         var messageList = chatHistory.ToChatMessageList();
         var currentSize = messageList.Count;
 
+        var chatOptions = executionSettings.ToChatOptions(kernel);
+
         var completion = await this._chatClient.GetResponseAsync(
             messageList,
-            executionSettings.ToChatOptions(kernel),
+            chatOptions,
             cancellationToken).ConfigureAwait(false);
 
         if (completion.Messages.Count > 0)
@@ -68,11 +70,11 @@ internal sealed class ChatClientChatCompletionService : IChatCompletionService
             // Add all but the last message into the chat history.
             for (int i = 0; i < completion.Messages.Count - 1; i++)
             {
-                chatHistory.Add(completion.Messages[i].ToChatMessageContent(completion));
+                chatHistory.Add(completion.Messages[i].ToChatMessageContent(completion, chatOptions, kernel));
             }
 
             // Return the last message as the result.
-            return [completion.Messages[completion.Messages.Count - 1].ToChatMessageContent(completion)];
+            return [completion.Messages[completion.Messages.Count - 1].ToChatMessageContent(completion, chatOptions, kernel)];
         }
 
         return [];
@@ -90,10 +92,11 @@ internal sealed class ChatClientChatCompletionService : IChatCompletionService
         }
 
         ChatRole? role = null;
+        var chatOptions = executionSettings.ToChatOptions(kernel);
 
         await foreach (var update in this._chatClient.GetStreamingResponseAsync(
             chatHistory.ToChatMessageList(),
-            executionSettings.ToChatOptions(kernel),
+            chatOptions,
             cancellationToken).ConfigureAwait(false))
         {
             role ??= update.Role;
@@ -103,13 +106,13 @@ internal sealed class ChatClientChatCompletionService : IChatCompletionService
             {
                 if (fcc is Microsoft.Extensions.AI.FunctionCallContent functionCallContent)
                 {
-                    chatHistory.Add(new ChatMessage(ChatRole.Assistant, [functionCallContent]).ToChatMessageContent());
+                    chatHistory.Add(new ChatMessage(ChatRole.Assistant, [functionCallContent]).ToChatMessageContent(chatOptions: chatOptions, kernel: kernel));
                     continue;
                 }
 
                 if (fcc is Microsoft.Extensions.AI.FunctionResultContent functionResultContent)
                 {
-                    chatHistory.Add(new ChatMessage(ChatRole.Tool, [functionResultContent]).ToChatMessageContent());
+                    chatHistory.Add(new ChatMessage(ChatRole.Tool, [functionResultContent]).ToChatMessageContent(chatOptions: chatOptions, kernel: kernel));
                 }
             }
 

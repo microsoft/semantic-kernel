@@ -54,7 +54,10 @@ public static class ChatMessageContentExtensions
                     break;
 
                 case Microsoft.SemanticKernel.FunctionCallContent fcc:
-                    aiContent = new Microsoft.Extensions.AI.FunctionCallContent(fcc.Id ?? string.Empty, fcc.FunctionName, fcc.Arguments);
+                    string functionName = !string.IsNullOrWhiteSpace(fcc.PluginName)
+                        ? $"{fcc.PluginName}_{fcc.FunctionName}"
+                        : fcc.FunctionName;
+                    aiContent = new Microsoft.Extensions.AI.FunctionCallContent(fcc.Id ?? string.Empty, functionName, fcc.Arguments);
                     break;
 
                 case Microsoft.SemanticKernel.FunctionResultContent frc:

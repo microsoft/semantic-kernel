@@ -647,6 +647,287 @@ public sealed class ChatClientChatCompletionServiceConversionTests
         Assert.Equal("Original message", originalChatHistory[1].Content);
     }
 
+    [Fact]
+    public async Task GetChatMessageContentsAsyncWithAutoInvokeFalseResolvesPluginNameAndRoundTrips()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var weatherFunction = KernelFunctionFactory.CreateFromMethod((string location) => $"Sunny in {location}", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [weatherFunction]));
+
+        var executionSettings = new PromptExecutionSettings
+        {
+            FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(autoInvoke: false)
+        };
+
+        int callCount = 0;
+        string? secondTurnFunctionCallName = null;
+
+        using var chatClient = new TestChatClient
+        {
+            CompleteAsyncDelegate = (messages, options, cancellationToken) =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    var functionCall = new Microsoft.Extensions.AI.FunctionCallContent(
+                        "call-1",
+                        "WeatherPlugin_GetCurrentWeather",
+                        new Dictionary<string, object?> { ["location"] = "Seattle" });
+                    return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, [functionCall])]));
+                }
+
+                var sentFunctionCall = messages.SelectMany(m => m.Contents).OfType<Microsoft.Extensions.AI.FunctionCallContent>().Single();
+                secondTurnFunctionCallName = sentFunctionCall.Name;
+                return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "It is sunny in Seattle.")]));
+            }
+        };
+
+        using var invokingClient = chatClient.AsBuilder().UseKernelFunctionInvocation().Build();
+        var service = invokingClient.AsChatCompletionService();
+        var chatHistory = new ChatHistory();
+        chatHistory.AddUserMessage("What is the weather in Seattle?");
+
+        // Act - Turn 1
+        var firstTurnResult = await service.GetChatMessageContentsAsync(chatHistory, executionSettings, kernel);
+        var assistantMessage = Assert.Single(firstTurnResult);
+        chatHistory.Add(assistantMessage);
+
+        var functionCallContent = Assert.Single(Microsoft.SemanticKernel.FunctionCallContent.GetFunctionCalls(assistantMessage));
+        var functionResultContent = await functionCallContent.InvokeAsync(kernel);
+        chatHistory.Add(functionResultContent.ToChatMessage());
+
+        // Act - Turn 2
+        var secondTurnResult = await service.GetChatMessageContentsAsync(chatHistory, executionSettings, kernel);
+
+        // Assert
+        Assert.Equal("WeatherPlugin", functionCallContent.PluginName);
+        Assert.Equal("GetCurrentWeather", functionCallContent.FunctionName);
+        Assert.Equal("Sunny in Seattle", functionResultContent.Result);
+        Assert.Equal("WeatherPlugin", functionResultContent.PluginName);
+        Assert.Equal("GetCurrentWeather", functionResultContent.FunctionName);
+        Assert.Equal("WeatherPlugin_GetCurrentWeather", secondTurnFunctionCallName);
+        Assert.Equal("It is sunny in Seattle.", Assert.Single(secondTurnResult).Content);
+    }
+
+    [Fact]
+    public async Task GetChatMessageContentsAsyncWithAutoInvokeTrueResolvesPluginNameInHistoryAndFilter()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var weatherFunction = KernelFunctionFactory.CreateFromMethod((string location) => $"Sunny in {location}", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [weatherFunction]));
+
+        string? filterMessagePluginName = null;
+        string? filterMessageFunctionName = null;
+        string? filterHistoryPluginName = null;
+        string? filterHistoryFunctionName = null;
+
+        kernel.AutoFunctionInvocationFilters.Add(new TestAutoFunctionInvocationFilter(async (context, next) =>
+        {
+            var messageCall = context.ChatMessageContent.Items.OfType<Microsoft.SemanticKernel.FunctionCallContent>().Single();
+            filterMessagePluginName = messageCall.PluginName;
+            filterMessageFunctionName = messageCall.FunctionName;
+
+            var historyCall = context.ChatHistory.Last().Items.OfType<Microsoft.SemanticKernel.FunctionCallContent>().Single();
+            filterHistoryPluginName = historyCall.PluginName;
+            filterHistoryFunctionName = historyCall.FunctionName;
+
+            await next(context);
+        }));
+
+        var executionSettings = new PromptExecutionSettings
+        {
+            FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(autoInvoke: true)
+        };
+
+        int callCount = 0;
+
+        using var chatClient = new TestChatClient
+        {
+            CompleteAsyncDelegate = (messages, options, cancellationToken) =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    var functionCall = new Microsoft.Extensions.AI.FunctionCallContent(
+                        "call-1",
+                        "WeatherPlugin_GetCurrentWeather",
+                        new Dictionary<string, object?> { ["location"] = "Seattle" });
+                    return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, [functionCall])]));
+                }
+
+                return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "It is sunny in Seattle.")]));
+            }
+        };
+
+        using var invokingClient = chatClient.AsBuilder().UseKernelFunctionInvocation().Build();
+        var service = invokingClient.AsChatCompletionService();
+        var chatHistory = new ChatHistory();
+        chatHistory.AddUserMessage("What is the weather in Seattle?");
+
+        // Act
+        var result = await service.GetChatMessageContentsAsync(chatHistory, executionSettings, kernel);
+
+        // Assert
+        Assert.Equal("It is sunny in Seattle.", Assert.Single(result).Content);
+        Assert.Equal("WeatherPlugin", filterMessagePluginName);
+        Assert.Equal("GetCurrentWeather", filterMessageFunctionName);
+        Assert.Equal("WeatherPlugin", filterHistoryPluginName);
+        Assert.Equal("GetCurrentWeather", filterHistoryFunctionName);
+
+        Assert.Equal(3, chatHistory.Count);
+        var assistantCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(chatHistory[1].Items));
+        Assert.Equal("WeatherPlugin", assistantCall.PluginName);
+        Assert.Equal("GetCurrentWeather", assistantCall.FunctionName);
+        Assert.Equal("call-1", assistantCall.Id);
+
+        var toolResult = Assert.IsType<Microsoft.SemanticKernel.FunctionResultContent>(Assert.Single(chatHistory[2].Items));
+        Assert.Equal("WeatherPlugin", toolResult.PluginName);
+        Assert.Equal("GetCurrentWeather", toolResult.FunctionName);
+        Assert.Equal("call-1", toolResult.CallId);
+        Assert.Equal("Sunny in Seattle", toolResult.Result?.ToString());
+    }
+
+    [Fact]
+    public async Task GetStreamingChatMessageContentsAsyncWithFunctionCallResolvesPluginNameInChatHistory()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var weatherFunction = KernelFunctionFactory.CreateFromMethod((string location) => $"Sunny in {location}", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [weatherFunction]));
+
+        var executionSettings = new PromptExecutionSettings
+        {
+            FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(autoInvoke: false)
+        };
+
+        var functionCall = new Microsoft.Extensions.AI.FunctionCallContent(
+            "call-1",
+            "WeatherPlugin_GetCurrentWeather",
+            new Dictionary<string, object?> { ["location"] = "Seattle" });
+
+        using var chatClient = new TestChatClient
+        {
+            CompleteStreamingAsyncDelegate = (messages, options, cancellationToken) =>
+            {
+                return new[]
+                {
+                    new ChatResponseUpdate(ChatRole.Assistant, [functionCall])
+                }.ToAsyncEnumerable();
+            }
+        };
+
+        var service = chatClient.AsChatCompletionService();
+        var chatHistory = new ChatHistory();
+        chatHistory.AddUserMessage("What is the weather in Seattle?");
+
+        // Act
+        var results = new List<StreamingChatMessageContent>();
+        await foreach (var update in service.GetStreamingChatMessageContentsAsync(chatHistory, executionSettings, kernel))
+        {
+            results.Add(update);
+        }
+
+        // Assert
+        Assert.Single(results);
+        Assert.Equal(2, chatHistory.Count);
+        var historyCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(chatHistory[1].Items));
+        Assert.Equal("WeatherPlugin", historyCall.PluginName);
+        Assert.Equal("GetCurrentWeather", historyCall.FunctionName);
+        Assert.Equal("call-1", historyCall.Id);
+
+        var functionResult = await historyCall.InvokeAsync(kernel);
+        Assert.Equal("Sunny in Seattle", functionResult.Result);
+    }
+
+    [Fact]
+    public async Task GetChatMessageContentsAsyncWithUnderscoredPluginAndFunctionNameResolvesAndInvokes()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var timeFunction = KernelFunctionFactory.CreateFromMethod(() => "12:00", "get_time");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("my_plugin", [timeFunction]));
+
+        var executionSettings = new PromptExecutionSettings
+        {
+            FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(autoInvoke: false)
+        };
+
+        using var chatClient = new TestChatClient
+        {
+            CompleteAsyncDelegate = (messages, options, cancellationToken) =>
+            {
+                var functionCall = new Microsoft.Extensions.AI.FunctionCallContent("call-1", "my_plugin_get_time");
+                return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, [functionCall])]));
+            }
+        };
+
+        var service = chatClient.AsChatCompletionService();
+        var chatHistory = new ChatHistory();
+        chatHistory.AddUserMessage("What time is it?");
+
+        // Act
+        var result = await service.GetChatMessageContentsAsync(chatHistory, executionSettings, kernel);
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(Assert.Single(result).Items));
+        var functionResult = await functionCall.InvokeAsync(kernel);
+
+        // Assert
+        Assert.Equal("my_plugin", functionCall.PluginName);
+        Assert.Equal("get_time", functionCall.FunctionName);
+        Assert.Equal("12:00", functionResult.Result);
+    }
+
+    [Fact]
+    public async Task GetChatMessageContentsAsyncWithStandaloneSnakeCaseFunctionWithoutKernelKeepsNullPluginName()
+    {
+        // Arrange
+        var standaloneFunction = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "get_current_weather");
+        var executionSettings = new PromptExecutionSettings
+        {
+            FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(functions: [standaloneFunction], autoInvoke: false)
+        };
+
+        using var chatClient = new TestChatClient
+        {
+            CompleteAsyncDelegate = (messages, options, cancellationToken) =>
+            {
+                var functionCall = new Microsoft.Extensions.AI.FunctionCallContent("call-1", "get_current_weather");
+                return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, [functionCall])]));
+            }
+        };
+
+        var service = chatClient.AsChatCompletionService();
+        var chatHistory = new ChatHistory();
+        chatHistory.AddUserMessage("What is the weather?");
+
+        // Act
+        var result = await service.GetChatMessageContentsAsync(chatHistory, executionSettings, kernel: null);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(Assert.Single(result).Items));
+        Assert.Null(functionCall.PluginName);
+        Assert.Equal("get_current_weather", functionCall.FunctionName);
+    }
+
+    /// <summary>
+    /// Test implementation of IAutoFunctionInvocationFilter for unit testing.
+    /// </summary>
+    private sealed class TestAutoFunctionInvocationFilter : IAutoFunctionInvocationFilter
+    {
+        private readonly Func<AutoFunctionInvocationContext, Func<AutoFunctionInvocationContext, Task>, Task> _onAutoFunctionInvocation;
+
+        public TestAutoFunctionInvocationFilter(Func<AutoFunctionInvocationContext, Func<AutoFunctionInvocationContext, Task>, Task> onAutoFunctionInvocation)
+        {
+            this._onAutoFunctionInvocation = onAutoFunctionInvocation;
+        }
+
+        public Task OnAutoFunctionInvocationAsync(AutoFunctionInvocationContext context, Func<AutoFunctionInvocationContext, Task> next)
+        {
+            return this._onAutoFunctionInvocation(context, next);
+        }
+    }
+
     /// <summary>
     /// Test implementation of PromptExecutionSettings that overrides PrepareChatHistoryToRequestAsync.
     /// </summary>
