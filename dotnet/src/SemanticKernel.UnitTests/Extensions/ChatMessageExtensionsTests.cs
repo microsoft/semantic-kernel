@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.AI;
+using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using Xunit;
 
@@ -505,6 +506,307 @@ public sealed class ChatMessageExtensionsTests
         Assert.NotNull(result);
         Assert.Single(result.Items); // Only the text content should be included
         Assert.IsType<Microsoft.SemanticKernel.TextContent>(result.Items[0]);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithKernelResolvesPluginNameAndFunctionName()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod((string location) => $"Sunny in {location}", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var arguments = new Dictionary<string, object?> { { "location", "Seattle" } };
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "WeatherPlugin_GetCurrentWeather", arguments)
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("call-1", functionCall.Id);
+        Assert.Equal("WeatherPlugin", functionCall.PluginName);
+        Assert.Equal("GetCurrentWeather", functionCall.FunctionName);
+        Assert.NotNull(functionCall.Arguments);
+        Assert.Equal("Seattle", functionCall.Arguments["location"]);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithChatOptionsWithoutKernelResolvesPluginNameAndFunctionName()
+    {
+        // Arrange
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "GetCurrentWeather");
+        var plugin = KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]);
+        var chatOptions = new ChatOptions { Tools = [plugin["GetCurrentWeather"]] };
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "WeatherPlugin_GetCurrentWeather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(chatOptions: chatOptions);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("WeatherPlugin", functionCall.PluginName);
+        Assert.Equal("GetCurrentWeather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithUnderscoresInPluginAndFunctionNameResolvesCorrectly()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "get_current_weather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("my_weather_plugin", [function]));
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "my_weather_plugin_get_current_weather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("my_weather_plugin", functionCall.PluginName);
+        Assert.Equal("get_current_weather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithHyphenInFunctionNameResolvesCorrectly()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "get-current-weather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "WeatherPlugin_get-current-weather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("WeatherPlugin", functionCall.PluginName);
+        Assert.Equal("get-current-weather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithStandaloneSnakeCaseKernelFunctionDoesNotMatchConflictingPlugin()
+    {
+        // Arrange
+        var standaloneFunction = KernelFunctionFactory.CreateFromMethod(() => "Standalone", "get_weather");
+        var kernel = new Kernel();
+        var conflictingFunction = KernelFunctionFactory.CreateFromMethod(() => "Plugin", "weather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("get", [conflictingFunction]));
+
+        var chatOptions = new ChatOptions { Tools = [standaloneFunction] };
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "get_weather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(chatOptions: chatOptions, kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Null(functionCall.PluginName);
+        Assert.Equal("get_weather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithStandaloneSnakeCaseAIFunctionDoesNotMatchConflictingPlugin()
+    {
+        // Arrange
+        var standaloneAIFunction = AIFunctionFactory.Create(() => "Standalone", "get_weather");
+        var kernel = new Kernel();
+        var conflictingFunction = KernelFunctionFactory.CreateFromMethod(() => "Plugin", "weather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("get", [conflictingFunction]));
+
+        var chatOptions = new ChatOptions { Tools = [standaloneAIFunction] };
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "get_weather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(chatOptions: chatOptions, kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Null(functionCall.PluginName);
+        Assert.Equal("get_weather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithFunctionResultContentResolvesPluginNameAndFunctionName()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var functionCallMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-123", "WeatherPlugin_GetCurrentWeather")
+        ]);
+        var resultMessage = new ChatMessage(ChatRole.Tool, [
+            new Microsoft.Extensions.AI.FunctionResultContent("call-123", "Sunny")
+        ]);
+        var response = new ChatResponse([functionCallMessage, resultMessage]);
+
+        // Act
+        var result = resultMessage.ToChatMessageContent(response, kernel: kernel);
+
+        // Assert
+        var functionResult = Assert.IsType<Microsoft.SemanticKernel.FunctionResultContent>(Assert.Single(result.Items));
+        Assert.Equal("call-123", functionResult.CallId);
+        Assert.Equal("WeatherPlugin", functionResult.PluginName);
+        Assert.Equal("GetCurrentWeather", functionResult.FunctionName);
+        Assert.Equal("Sunny", functionResult.Result);
+    }
+
+    [Fact]
+    public void ToChatMessageContentResolvesPluginAndFunctionNameCaseInsensitively()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "weatherplugin_getcurrentweather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("WeatherPlugin", functionCall.PluginName);
+        Assert.Equal("GetCurrentWeather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithUnregisteredUnderscoredFunctionNameKeepsFullNameAndNullPlugin()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var otherFunction = KernelFunctionFactory.CreateFromMethod(() => "Other", "OtherFunction");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("OtherPlugin", [otherFunction]));
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "MyPlugin_GetCurrentWeather")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Null(functionCall.PluginName);
+        Assert.Equal("MyPlugin_GetCurrentWeather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageContentWithMultiplePluginsSharingFunctionNameResolvesCorrectPlugin()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("PluginA", [KernelFunctionFactory.CreateFromMethod(() => "A", "GetData")]));
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("PluginB", [KernelFunctionFactory.CreateFromMethod(() => "B", "GetData")]));
+
+        var chatMessage = new ChatMessage(ChatRole.Assistant, [
+            new Microsoft.Extensions.AI.FunctionCallContent("call-1", "PluginB_GetData")
+        ]);
+
+        // Act
+        var result = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(result.Items));
+        Assert.Equal("PluginB", functionCall.PluginName);
+        Assert.Equal("GetData", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatHistoryWithKernelResolvesPluginNameAndFunctionName()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod(() => "Sunny", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var messages = new[]
+        {
+            new ChatMessage(ChatRole.User, "What is the weather?"),
+            new ChatMessage(ChatRole.Assistant, [
+                new Microsoft.Extensions.AI.FunctionCallContent("call-1", "WeatherPlugin_GetCurrentWeather")
+            ])
+        };
+
+        // Act
+        var history = messages.ToChatHistory(kernel: kernel);
+
+        // Assert
+        Assert.Equal(2, history.Count);
+        var functionCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(history[1].Items));
+        Assert.Equal("WeatherPlugin", functionCall.PluginName);
+        Assert.Equal("GetCurrentWeather", functionCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageWithPluginNameRoundTripsFullyQualifiedFunctionName()
+    {
+        // Arrange
+        var kernel = new Kernel();
+        var function = KernelFunctionFactory.CreateFromMethod((string location) => $"Sunny in {location}", "GetCurrentWeather");
+        kernel.Plugins.Add(KernelPluginFactory.CreateFromFunctions("WeatherPlugin", [function]));
+
+        var content = new ChatMessageContent(AuthorRole.Assistant, [
+            new Microsoft.SemanticKernel.FunctionCallContent(
+                functionName: "GetCurrentWeather",
+                pluginName: "WeatherPlugin",
+                id: "call-1",
+                arguments: new KernelArguments { ["location"] = "Seattle" })
+        ]);
+
+        // Act
+        var chatMessage = content.ToChatMessage();
+        var roundTripped = chatMessage.ToChatMessageContent(kernel: kernel);
+
+        // Assert
+        var aiCall = Assert.IsType<Microsoft.Extensions.AI.FunctionCallContent>(Assert.Single(chatMessage.Contents));
+        Assert.Equal("call-1", aiCall.CallId);
+        Assert.Equal("WeatherPlugin_GetCurrentWeather", aiCall.Name);
+
+        var skCall = Assert.IsType<Microsoft.SemanticKernel.FunctionCallContent>(Assert.Single(roundTripped.Items));
+        Assert.Equal("call-1", skCall.Id);
+        Assert.Equal("WeatherPlugin", skCall.PluginName);
+        Assert.Equal("GetCurrentWeather", skCall.FunctionName);
+    }
+
+    [Fact]
+    public void ToChatMessageWithoutPluginNamePreservesFunctionName()
+    {
+        // Arrange
+        var content = new ChatMessageContent(AuthorRole.Assistant, [
+            new Microsoft.SemanticKernel.FunctionCallContent(
+                functionName: "get_weather",
+                pluginName: null,
+                id: "call-2")
+        ]);
+
+        // Act
+        var chatMessage = content.ToChatMessage();
+
+        // Assert
+        var aiCall = Assert.IsType<Microsoft.Extensions.AI.FunctionCallContent>(Assert.Single(chatMessage.Contents));
+        Assert.Equal("call-2", aiCall.CallId);
+        Assert.Equal("get_weather", aiCall.Name);
     }
 
     /// <summary>
