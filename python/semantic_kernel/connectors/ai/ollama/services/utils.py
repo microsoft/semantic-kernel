@@ -101,7 +101,12 @@ def _format_tool_message(message: ChatMessageContent) -> Message:
     if not function_result_items:
         raise ValueError("Tool message must have a function result content item.")
 
-    return Message(role="tool", content=str(function_result_items[0].result))
+    tool_message = {"role": "tool", "content": str(function_result_items[0].result)}
+    # The tool name tells the model which tool produced this result. It uses the same fully qualified
+    # name as the assistant tool call. Only ollama clients from 0.5.2 have the field, so it is only set there.
+    if "tool_name" in Message.model_fields:
+        tool_message["tool_name"] = function_result_items[0].name or function_result_items[0].function_name
+    return Message(**tool_message)
 
 
 MESSAGE_CONVERTERS: dict[AuthorRole, Callable[[ChatMessageContent], Message]] = {

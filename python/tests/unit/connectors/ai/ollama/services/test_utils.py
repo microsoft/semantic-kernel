@@ -2,6 +2,8 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from ollama._types import Message, SubscriptableBaseModel
+from pydantic import ConfigDict
 
 from semantic_kernel.connectors.ai.function_call_choice_configuration import FunctionCallChoiceConfiguration
 from semantic_kernel.connectors.ai.function_choice_behavior import FunctionChoiceType
@@ -194,6 +196,35 @@ def test_message_converters_tool_with_result() -> None:
     assert result["role"] == "tool", "Expected role to be 'tool' for a tool message."
     # The code takes the first FunctionResultContent's result as the content
     assert result["content"] == fr_content.result, "Expected content to match the function result."
+
+
+@pytest.mark.skipif("tool_name" not in Message.model_fields, reason="The ollama client has no tool_name field.")
+def test_message_converters_tool_with_result_sets_tool_name() -> None:
+    """Test that the tool message names the function it is the result of, matching the assistant tool call."""
+    fr_content = FunctionResultContent(id="call_1", result="Sunny", function_name="get_weather", plugin_name="Weather")
+    tool_message = ChatMessageContent(role=AuthorRole.TOOL, items=[fr_content])
+
+    result = MESSAGE_CONVERTERS[AuthorRole.TOOL](tool_message)
+
+    assert result["tool_name"] == "Weather-get_weather"
+
+
+def test_message_converters_tool_with_result_on_client_without_tool_name() -> None:
+    """Test that tool messages still convert with ollama clients before 0.5.2, whose Message has no tool_name."""
+
+    class MessageWithoutToolName(SubscriptableBaseModel):
+        model_config = ConfigDict(extra="forbid")
+
+        role: str
+        content: str | None = None
+
+    fr_content = FunctionResultContent(id="call_1", result="Sunny", function_name="get_weather", plugin_name="Weather")
+    tool_message = ChatMessageContent(role=AuthorRole.TOOL, items=[fr_content])
+
+    with patch("semantic_kernel.connectors.ai.ollama.services.utils.Message", MessageWithoutToolName):
+        result = MESSAGE_CONVERTERS[AuthorRole.TOOL](tool_message)
+
+    assert result.model_dump() == {"role": "tool", "content": "Sunny"}
 
 
 def test_message_converters_tool_missing_function_result_content(mock_tool_message_content: ChatMessageContent) -> None:
